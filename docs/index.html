@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Windows Power Turner Manual</title>
+    <meta
+      name="description"
+      content="Manual for Windows Power Turner, a Windows-only laptop power tuning utility with fixed profiles, tray controls, automation rules, and battery-aware behavior."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="paper-grain" aria-hidden="true"></div>
+    <header class="site-header">
+      <div class="header-shell">
+        <a class="brand" href="#overview" aria-label="Windows Power Turner manual home">
+          <span class="brand-mark">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="29" class="brand-ring"></circle>
+              <path
+                d="M36 8 18 35h11l-4 21 21-31H34l2-17Z"
+                class="brand-bolt"
+              ></path>
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>Windows Power Turner</strong>
+            <span>Manual</span>
+          </span>
+        </a>
+        <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+          Menu
+        </button>
+        <nav id="site-nav" class="site-nav" aria-label="Manual sections">
+          <a href="#overview">Overview</a>
+          <a href="#profiles">Profiles</a>
+          <a href="#automation">Automation</a>
+          <a href="#tray">Tray</a>
+          <a href="#install">Install</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section id="overview" class="hero section-shell">
+        <div class="hero-copy">
+          <h1>Windows Power Turner Manual</h1>
+          <p class="lede">
+            Fixed-profile laptop power tuning for Windows. The app keeps normal
+            Windows plans intact, exposes three stable operating tiers, and
+            adds background automation without turning into a live telemetry
+            controller.
+          </p>
+          <div class="hero-signature" aria-hidden="true">
+            <span></span>
+            <svg viewBox="0 0 40 16">
+              <path d="M4 8h10m4 0h18" vector-effect="non-scaling-stroke"></path>
+              <circle cx="16" cy="8" r="3"></circle>
+            </svg>
+            <span></span>
+          </div>
+          <p class="hero-body">
+            Windows Power Turner applies stable, preconfigured power profiles
+            that reduce fan noise, improve thermal behavior, and extend battery
+            life without firmware edits, overclocking, or guesswork.
+          </p>
+          <ul class="hero-points">
+            <li>
+              <strong>Safe by design</strong>
+              <span>Uses supported Windows power settings only.</span>
+            </li>
+            <li>
+              <strong>Deterministic</strong>
+              <span>Fixed profiles. No learning loop or hidden tuning.</span>
+            </li>
+            <li>
+              <strong>Laptop-first</strong>
+              <span>Quiet thermals, tray access, and battery-aware behavior.</span>
+            </li>
+          </ul>
+        </div>
+        <aside class="status-panel" aria-label="Application overview example">
+          <div class="status-topbar">
+            <span>System Status</span>
+            <span>AC Power</span>
+          </div>
+          <div class="status-body">
+            <div class="status-panel-card dark-card">
+              <div class="battery-glyph">
+                <span class="battery-fill battery-fill-82"></span>
+              </div>
+              <p>82%</p>
+              <ul>
+                <li>Battery: 1h 24m to full</li>
+                <li>Tooltip: 23.4W in</li>
+                <li>Mode: Balanced 100%</li>
+              </ul>
+            </div>
+            <div class="status-panel-card profile-card">
+              <h2>Balanced</h2>
+              <dl>
+                <div>
+                  <dt>CPU Window</dt>
+                  <dd>5-100%</dd>
+                </div>
+                <div>
+                  <dt>EPP</dt>
+                  <dd>100</dd>
+                </div>
+                <div>
+                  <dt>Boost</dt>
+                  <dd>3</dd>
+                </div>
+                <div>
+                  <dt>Fan Bias</dt>
+                  <dd>Quiet</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+          <div class="tray-strip" aria-label="Tray control example">
+            <span>Open App</span>
+            <span>Change Profile</span>
+            <span>Auto Mode</span>
+            <span>Settings</span>
+          </div>
+        </aside>
+      </section>
+
+      <section id="profiles" class="section-shell">
+        <div class="section-heading">
+          <p class="section-label">Profiles</p>
+          <h2>Three fixed operating tiers</h2>
+          <p>
+            The app creates and reuses its own Windows power scheme so your
+            stock Windows plans stay untouched.
+          </p>
+        </div>
+        <div class="profile-grid">
+          <article class="profile-note high">
+            <div class="profile-title-row">
+              <svg viewBox="0 0 32 32" aria-hidden="true">
+                <path d="M5 20c4-10 18-10 22 0M7 22h18M16 4v8"></path>
+              </svg>
+              <div>
+                <h3>High Performance</h3>
+                <p>For demanding workloads</p>
+              </div>
+            </div>
+            <ul>
+              <li><strong>CPU window</strong><span>5-100%</span></li>
+              <li><strong>EPP</strong><span>0</span></li>
+              <li><strong>Boost</strong><span>4</span></li>
+              <li><strong>Use when</strong><span>Plugged in, performance critical</span></li>
+            </ul>
+          </article>
+          <article class="profile-note mid">
+            <div class="profile-title-row">
+              <svg viewBox="0 0 32 32" aria-hidden="true">
+                <path d="M16 4v21M8 11h16M10 11l-4 11h8l-4-11Zm12 0-4 11h8l-4-11Z"></path>
+              </svg>
+              <div>
+                <h3>Balanced</h3>
+                <p>The everyday sweet spot</p>
+              </div>
+            </div>
+            <ul>
+              <li><strong>CPU window</strong><span>5-100%</span></li>
+              <li><strong>EPP</strong><span>100</span></li>
+              <li><strong>Boost</strong><span>3</span></li>
+              <li><strong>Use when</strong><span>General work, meetings, mixed load</span></li>
+            </ul>
+          </article>
+          <article class="profile-note low">
+            <div class="profile-title-row">
+              <svg viewBox="0 0 32 32" aria-hidden="true">
+                <path d="M24 8c-8 1-14 7-15 15-3-6 0-13 7-16 3-1 6-1 8 1Z"></path>
+              </svg>
+              <div>
+                <h3>Power Saving</h3>
+                <p>Maximum battery life</p>
+              </div>
+            </div>
+            <ul>
+              <li><strong>CPU window</strong><span>0-35%</span></li>
+              <li><strong>EPP</strong><span>100</span></li>
+              <li><strong>Boost</strong><span>0</span></li>
+              <li><strong>Use when</strong><span>Battery-first, low-noise priority</span></li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section id="automation" class="section-shell automation-layout">
+        <div class="section-heading sticky-heading">
+          <p class="section-label">Automation</p>
+          <h2>Background rules that stay narrow and predictable</h2>
+          <p>
+            Automation lives in the tray app and only covers specific Windows
+            behaviors the app can safely own.
+          </p>
+        </div>
+        <ol class="workflow-list">
+          <li>
+            <strong>Quiet Fan</strong>
+            <p>
+              Requests the Windows saver overlay so Lenovo can bias the fan
+              toward quieter behavior without changing the selected power tier.
+            </p>
+          </li>
+          <li>
+            <strong>Automatic Profiles</strong>
+            <p>
+              Switches between your chosen AC and battery tiers based on power
+              source. The app keeps the mapping explicit instead of adapting on
+              its own.
+            </p>
+          </li>
+          <li>
+            <strong>Auto Efficiency</strong>
+            <p>
+              Watches for named background processes and pushes them into
+              Windows efficiency mode with a lower scheduler priority.
+            </p>
+          </li>
+          <li>
+            <strong>Startup</strong>
+            <p>
+              Restores your preferred tray app behavior and profile automation
+              when Windows starts.
+            </p>
+          </li>
+          <li>
+            <strong>Auto Sleep</strong>
+            <p>
+              Reads and edits Windows sleep timeout values so the app can turn
+              auto sleep on or off and restore prior values later.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="tray" class="section-shell tray-layout">
+        <div class="section-heading">
+          <p class="section-label">Tray</p>
+          <h2>What the tray icon and tooltip show</h2>
+          <p>
+            The app is meant to live in the notification area. Hovering the
+            tray icon gives you a quick state read without opening the full
+            window.
+          </p>
+        </div>
+        <div class="tray-grid">
+          <article class="tray-example">
+            <h3>On Battery</h3>
+            <div class="mini-tooltip">
+              <div class="mini-tooltip-top">
+                <span class="battery-glyph small">
+                  <span class="battery-fill battery-fill-42"></span>
+                </span>
+                <span>42%</span>
+              </div>
+              <p>3h 12m left (42%)</p>
+              <p>8.7W out</p>
+              <p>Power Saving 35%</p>
+            </div>
+            <small>Shown when Windows reports battery discharge rate.</small>
+          </article>
+          <article class="tray-example">
+            <h3>Charging</h3>
+            <div class="mini-tooltip">
+              <div class="mini-tooltip-top">
+                <span class="battery-glyph small">
+                  <span class="battery-fill battery-fill-62"></span>
+                </span>
+                <span>62%</span>
+              </div>
+              <p>1h 05m to full (62%)</p>
+              <p>23.4W in</p>
+              <p>Balanced 100%</p>
+            </div>
+            <small>Charge time and watt values depend on what Windows exposes.</small>
+          </article>
+          <article class="tray-facts">
+            <h3>Telemetry scope</h3>
+            <ul>
+              <li>Battery percentage</li>
+              <li>Battery time remaining or time to full</li>
+              <li>Power source: AC or battery</li>
+              <li>Battery watts in the tray tooltip when available</li>
+            </ul>
+            <p>
+              This app is not trying to be a full sensor dashboard. It reads
+              Windows battery information and keeps the rest of the system
+              simple.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="install" class="section-shell install-layout">
+        <div class="section-heading">
+          <p class="section-label">Install &amp; Use</p>
+          <h2>Run, build, and package from this repository</h2>
+          <p>
+            The current repo ships the WPF app source, a debug runner, and an
+            installer build script.
+          </p>
+        </div>
+        <div class="command-grid">
+          <article class="command-card">
+            <div class="command-head">
+              <h3>Run</h3>
+              <button class="copy-button" type="button" data-copy-target="run-command">
+                Copy
+              </button>
+            </div>
+            <pre id="run-command"><code>.\run_power_tuner.bat</code></pre>
+            <p>
+              Builds the WPF app in Debug mode, requests administrator
+              elevation, and launches <code>WindowsPowerTurner.exe</code>.
+            </p>
+          </article>
+          <article class="command-card">
+            <div class="command-head">
+              <h3>Build</h3>
+              <button class="copy-button" type="button" data-copy-target="build-command">
+                Copy
+              </button>
+            </div>
+            <pre id="build-command"><code>dotnet build .\src\AutoResearch.PowerTuner\AutoResearch.PowerTuner.csproj</code></pre>
+            <p>
+              Targets <code>net8.0-windows</code>. Applying profiles requires
+              administrator privileges because the app uses
+              <code>powercfg</code>.
+            </p>
+          </article>
+          <article class="command-card">
+            <div class="command-head">
+              <h3>Installer</h3>
+              <button class="copy-button" type="button" data-copy-target="installer-command">
+                Copy
+              </button>
+            </div>
+            <pre id="installer-command"><code>.\build_power_tuner_installer.bat</code></pre>
+            <p>
+              Publishes a framework-dependent <code>win-x64</code> build to
+              <code>artifacts\powertuner-publish</code> and invokes NSIS to
+              create <code>artifacts\WindowsPowerTurner.Setup.exe</code>.
+            </p>
+          </article>
+        </div>
+        <div class="manual-note">
+          <h3>What gets stored</h3>
+          <ul>
+            <li><code>%AppData%\Windows Power Turner\settings.json</code></li>
+            <li><code>%AppData%\Windows Power Turner\windows_power_turner.log</code></li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="faq" class="section-shell faq-layout">
+        <div class="section-heading">
+          <p class="section-label">FAQ</p>
+          <h2>Common questions</h2>
+        </div>
+        <div class="faq-list">
+          <details open>
+            <summary>Does this modify firmware or overclock the laptop?</summary>
+            <p>
+              No. Windows Power Turner works through supported Windows power
+              settings and Lenovo battery RPC access when available.
+            </p>
+          </details>
+          <details>
+            <summary>Will it improve battery life?</summary>
+            <p>
+              Usually when you use the Balanced or Power Saving tiers and keep
+              unnecessary background apps under control. It is intentionally a
+              fixed-profile tool rather than an adaptive governor.
+            </p>
+          </details>
+          <details>
+            <summary>Can I customize the tiers?</summary>
+            <p>
+              You can adjust target watt fields in the app and choose which
+              profile gets used on AC or battery, but the built-in tiers remain
+              opinionated.
+            </p>
+          </details>
+          <details>
+            <summary>Can GitHub Pages host this manual directly?</summary>
+            <p>
+              Yes. Publish the repository's <code>docs/</code> folder with
+              GitHub Pages and this static site will serve as the manual.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-shell">
+        <div class="footer-brand">
+          <span class="brand-mark small-mark">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="29" class="brand-ring"></circle>
+              <path
+                d="M36 8 18 35h11l-4 21 21-31H34l2-17Z"
+                class="brand-bolt"
+              ></path>
+            </svg>
+          </span>
+          <div>
+            <strong>Windows Power Turner</strong>
+            <p>Fixed-profile power tuning for Windows laptops.</p>
+          </div>
+        </div>
+        <nav class="footer-nav" aria-label="Footer links">
+          <a href="#overview">Overview</a>
+          <a href="#profiles">Profiles</a>
+          <a href="#automation">Automation</a>
+          <a href="#tray">Tray</a>
+          <a href="#install">Install</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+        <p class="footer-meta">
+          <span id="footer-year">2026</span> Windows Power Turner. GitHub Pages
+          manual.
+        </p>
+      </div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

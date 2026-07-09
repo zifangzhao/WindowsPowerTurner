@@ -1,0 +1,1444 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using AutoResearch.PowerTuner.Models;
+using AutoResearch.PowerTuner.Services;
+using Forms = System.Windows.Forms;
+using MessageBox = System.Windows.MessageBox;
+
+namespace AutoResearch.PowerTuner;
+
+public partial class MainWindow : Window
+{
+    private const int WmHotKey = 0x0312;
+    private const uint ModControl = 0x0002;
+    private const uint VkF1 = 0x70;
+    private const uint VkF2 = 0x71;
+    private const uint VkF3 = 0x72;
+    private const uint VkF4 = 0x73;
+    private const int HotkeyHighPerformance = 1;
+    private const int HotkeyBalanced = 2;
+    private const int HotkeyPowerSaving = 3;
+    private const int HotkeyFanControl = 4;
+
+    private readonly StartupRequest _startupRequest;
+    private readonly SettingsService _settingsService;
+    private readonly AppLogger _logger;
+    private readonly WindowsPowerService _powerService;
+    private readonly AdminRelaunchService _adminService;
+    private readonly StartupService _startupService;
+    private readonly DispatcherTimer _automationTimer;
+    private readonly DispatcherTimer _statusTimer;
+    private readonly Forms.NotifyIcon _notifyIcon;
+    private readonly Forms.ToolStripMenuItem _batteryTrayItem;
+    private readonly Forms.ToolStripMenuItem _batteryCareStatusItem;
+    private readonly Forms.ToolStripMenuItem _smartChargeStatusItem;
+    private readonly Forms.ToolStripMenuItem _chargeThresholdStatusItem;
+    private readonly Forms.ToolStripMenuItem _fanControlTrayItem;
+    private readonly Forms.ToolStripMenuItem _autoEfficiencyTrayItem;
+    private readonly Forms.ToolStripMenuItem _startupTrayItem;
+    private readonly Forms.ToolStripMenuItem _autoSleepTrayItem;
+    private Icon? _trayIcon;
+
+    private AppSettings _settings;
+    private PowerTier? _currentTier;
+    private string? _currentProfileKey;
+    private double? _currentTargetWatts;
+    private string? _currentSourceMode;
+    private int _currentCpuPercent;
+    private bool _isHiddenToTray;
+    private bool _allowClose;
+    private bool _hotkeysRegistered;
+    private readonly HashSet<int> _handledEfficiencyPids = [];
+
+    public MainWindow(
+        StartupRequest startupRequest,
+        SettingsService settingsService,
+        AppLogger logger,
+        WindowsPowerService powerService,
+        AdminRelaunchService adminService,
+        StartupService startupService)
+    {
+        _startupRequest = startupRequest;
+        _settingsService = settingsService;
+        _logger = logger;
+        _powerService = powerService;
+        _adminService = adminService;
+        _startupService = startupService;
+        _settings = settingsService.Load();
+
+        InitializeComponent();
+
+        _automationTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(5),
+        };
+        _automationTimer.Tick += AutomationTimer_OnTick;
+
+        _statusTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(30),
+        };
+        _statusTimer.Tick += StatusTimer_OnTick;
+
+        (_batteryTrayItem, _batteryCareStatusItem, _smartChargeStatusItem, _chargeThresholdStatusItem, _fanControlTrayItem, _autoEfficiencyTrayItem, _startupTrayItem, _autoSleepTrayItem, var trayMenu) = BuildTrayMenu();
+        _notifyIcon = new Forms.NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Visible = true,
+            Text = "Windows Power Turner",
+            ContextMenuStrip = trayMenu,
+        };
+        _notifyIcon.DoubleClick += (_, _) => ShowFromTray();
+
+        Loaded += MainWindow_OnLoaded;
+        SourceInitialized += MainWindow_OnSourceInitialized;
+        StateChanged += MainWindow_OnStateChanged;
+        Closing += MainWindow_OnClosing;
+
+        _logger.MessageLogged += Logger_OnMessageLogged;
+        InitializeUiFromSettings();
+        UpdateAdminLabel();
+        UpdateTelemetryState();
+        RefreshScheme();
+    }
+
+    private void MainWindow_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _logger.Info("WPF power tuner started.");
+        _logger.Info($"Settings path: {_settingsService.SettingsPath}");
+        _logger.Info($"Log path: {_logger.LogPath}");
+        ApplyStartupRequest();
+        UpdateAutomationTimer();
+        UpdatePowerSourceLabel();
+        RefreshBatteryStatus();
+        _statusTimer.Start();
+
+        if (_startupRequest.StartMinimized)
+        {
+            HideToTray();
+        }
+    }
+
+    private void MainWindow_OnSourceInitialized(object? sender, EventArgs e)
+    {
+        RegisterGlobalHotkeys();
+    }
+
+    private void InitializeUiFromSettings()
+    {
+        foreach (var tierKey in PowerProfileCatalog.TierKeys)
+        {
+            if (!_settings.TierTargets.TryGetValue(tierKey, out var watts))
+            {
+                watts = PowerProfileCatalog.DefaultTiers[tierKey].TargetWatts;
+            }
+
+            switch (tierKey)
+            {
+                case "high":
+                    HighWattsBox.Text = watts.ToString("0.#", CultureInfo.InvariantCulture);
+                    break;
+                case "mid":
+                    MidWattsBox.Text = watts.ToString("0.#", CultureInfo.InvariantCulture);
+                    break;
+                case "low":
+                    LowWattsBox.Text = watts.ToString("0.#", CultureInfo.InvariantCulture);
+                    break;
+            }
+        }
+
+        var tiers = PowerProfileCatalog.DefaultTiers.Values.ToList();
+        AcProfileComboBox.ItemsSource = tiers;
+        BatteryProfileComboBox.ItemsSource = tiers;
+        AcProfileComboBox.SelectedValue = _settings.AcTierKey;
+        BatteryProfileComboBox.SelectedValue = _settings.BatteryTierKey;
+        WatchlistBox.Text = NormalizeWatchlistForEditor(_settings.Watchlist);
+        ModeText.Text = "Mode: idle";
+        CpuCapText.Text = "CPU cap: not applied";
+        BatteryEstimateText.Text = "Battery: checking...";
+        RefreshFanControlState();
+        RefreshEfficiencyState();
+        RefreshAutoSourceState();
+        RefreshStartupState();
+        RefreshAutoSleepState();
+    }
+
+    private void ApplyStartupRequest()
+    {
+        if (!string.IsNullOrWhiteSpace(_startupRequest.Watchlist))
+        {
+            var normalizedWatchlist = NormalizeWatchlistForEditor(_startupRequest.Watchlist);
+            WatchlistBox.Text = normalizedWatchlist;
+            _settings.Watchlist = normalizedWatchlist;
+        }
+
+        if (_startupRequest.QuietFan)
+        {
+            _settings.QuietFan = true;
+        }
+
+        if (_startupRequest.AutoSourceEnabled)
+        {
+            if (!string.IsNullOrWhiteSpace(_startupRequest.AutoSourceAcTier))
+            {
+                AcProfileComboBox.SelectedValue = _startupRequest.AutoSourceAcTier;
+                _settings.AcTierKey = _startupRequest.AutoSourceAcTier;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_startupRequest.AutoSourceBatteryTier))
+            {
+                BatteryProfileComboBox.SelectedValue = _startupRequest.AutoSourceBatteryTier;
+                _settings.BatteryTierKey = _startupRequest.AutoSourceBatteryTier;
+            }
+
+            _settings.AutoSourceEnabled = true;
+        }
+
+        if (_startupRequest.EnableEfficiency)
+        {
+            EnableEfficiencyInternal();
+        }
+
+        SaveSettings();
+        RefreshFanControlState();
+        RefreshEfficiencyState();
+        RefreshAutoSourceState();
+        RefreshStartupState();
+        RefreshAutoSleepState();
+
+        if (!string.IsNullOrWhiteSpace(_startupRequest.TierKey) &&
+            PowerProfileCatalog.DefaultTiers.TryGetValue(_startupRequest.TierKey, out var baseTier))
+        {
+            if (_startupRequest.TierTargetWatts is not null)
+            {
+                SetTierWattsText(baseTier.Key, _startupRequest.TierTargetWatts.Value);
+            }
+
+            ApplyTierInternal(baseTier, _startupRequest.TierTargetWatts);
+            return;
+        }
+
+        if (_settings.AutoSourceEnabled)
+        {
+            ApplyPowerSourceProfile(force: true);
+        }
+    }
+
+    private (
+        Forms.ToolStripMenuItem BatteryTrayItem,
+        Forms.ToolStripMenuItem BatteryCareStatusItem,
+        Forms.ToolStripMenuItem SmartChargeStatusItem,
+        Forms.ToolStripMenuItem ChargeThresholdStatusItem,
+        Forms.ToolStripMenuItem FanControlStatusItem,
+        Forms.ToolStripMenuItem AutoEfficiencyStatusItem,
+        Forms.ToolStripMenuItem StartupStatusItem,
+        Forms.ToolStripMenuItem AutoSleepStatusItem,
+        Forms.ContextMenuStrip Menu) BuildTrayMenu()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        var batteryTrayItem = new Forms.ToolStripMenuItem("Battery: checking...")
+        {
+            Enabled = false,
+        };
+        var batteryCareStatusItem = new Forms.ToolStripMenuItem("Lenovo battery care: checking...")
+        {
+            Enabled = false,
+        };
+        var smartChargeStatusItem = new Forms.ToolStripMenuItem("Smart charge: checking...")
+        {
+            Enabled = false,
+        };
+        var chargeThresholdStatusItem = new Forms.ToolStripMenuItem("Charge threshold: checking...")
+        {
+            Enabled = false,
+        };
+        var fanControlStatusItem = new Forms.ToolStripMenuItem("Fan control: normal")
+        {
+            Enabled = false,
+        };
+        var autoEfficiencyStatusItem = new Forms.ToolStripMenuItem("Auto efficiency: off")
+        {
+            Enabled = false,
+        };
+        var startupStatusItem = new Forms.ToolStripMenuItem("Startup: off")
+        {
+            Enabled = false,
+        };
+        var autoSleepStatusItem = new Forms.ToolStripMenuItem("Auto sleep: checking...")
+        {
+            Enabled = false,
+        };
+        var batteryCareMenu = new Forms.ToolStripMenuItem("Battery Care");
+        var powerPlansMenu = new Forms.ToolStripMenuItem("Power Plans");
+        var fanControlMenu = new Forms.ToolStripMenuItem("Fan Control");
+        var autoEfficiencyMenu = new Forms.ToolStripMenuItem("Auto Efficiency");
+        var startupMenu = new Forms.ToolStripMenuItem("Startup");
+        var autoSleepMenu = new Forms.ToolStripMenuItem("Auto Sleep");
+
+        powerPlansMenu.DropDownItems.Add(PowerProfileCatalog.DefaultTiers["high"].Label, null, (_, _) => Dispatcher.Invoke(() => ApplyTierFromTray("high")));
+        powerPlansMenu.DropDownItems.Add(PowerProfileCatalog.DefaultTiers["mid"].Label, null, (_, _) => Dispatcher.Invoke(() => ApplyTierFromTray("mid")));
+        powerPlansMenu.DropDownItems.Add(PowerProfileCatalog.DefaultTiers["low"].Label, null, (_, _) => Dispatcher.Invoke(() => ApplyTierFromTray("low")));
+
+        fanControlMenu.DropDownItems.Add(fanControlStatusItem);
+        fanControlMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+        fanControlMenu.DropDownItems.Add("Enable Quiet Fan", null, (_, _) => Dispatcher.Invoke(() => SetQuietFan(true)));
+        fanControlMenu.DropDownItems.Add("Disable Quiet Fan", null, (_, _) => Dispatcher.Invoke(() => SetQuietFan(false)));
+
+        autoEfficiencyMenu.DropDownItems.Add(autoEfficiencyStatusItem);
+        autoEfficiencyMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+        autoEfficiencyMenu.DropDownItems.Add("Enable Auto Efficiency", null, (_, _) => Dispatcher.Invoke(() => EnableEfficiencyFromTray()));
+        autoEfficiencyMenu.DropDownItems.Add("Disable Auto Efficiency", null, (_, _) => Dispatcher.Invoke(DisableEfficiencyInternal));
+        autoEfficiencyMenu.DropDownItems.Add("Open App To Edit Watchlist", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
+
+        startupMenu.DropDownItems.Add(startupStatusItem);
+        startupMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+        startupMenu.DropDownItems.Add("Enable Startup", null, (_, _) => Dispatcher.Invoke(() => SetStartupEnabled(true)));
+        startupMenu.DropDownItems.Add("Disable Startup", null, (_, _) => Dispatcher.Invoke(() => SetStartupEnabled(false)));
+
+        autoSleepMenu.DropDownItems.Add(autoSleepStatusItem);
+        autoSleepMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+        autoSleepMenu.DropDownItems.Add("Enable Auto Sleep", null, (_, _) => Dispatcher.Invoke(() => SetAutoSleepEnabled(true)));
+        autoSleepMenu.DropDownItems.Add("Disable Auto Sleep", null, (_, _) => Dispatcher.Invoke(() => SetAutoSleepEnabled(false)));
+
+        batteryCareMenu.DropDownItems.Add(batteryCareStatusItem);
+        batteryCareMenu.DropDownItems.Add(smartChargeStatusItem);
+        batteryCareMenu.DropDownItems.Add(chargeThresholdStatusItem);
+        batteryCareMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+        batteryCareMenu.DropDownItems.Add("Enable 75-80% Threshold", null, (_, _) => Dispatcher.Invoke(() => SetChargeThresholdFromTray(true)));
+        batteryCareMenu.DropDownItems.Add("Disable Threshold", null, (_, _) => Dispatcher.Invoke(() => SetChargeThresholdFromTray(false)));
+        batteryCareMenu.DropDownItems.Add("Refresh Battery Care Status", null, (_, _) => Dispatcher.Invoke(RefreshBatteryStatus));
+        menu.Items.Add(batteryTrayItem);
+        menu.Items.Add(powerPlansMenu);
+        menu.Items.Add(fanControlMenu);
+        menu.Items.Add(autoEfficiencyMenu);
+        menu.Items.Add(startupMenu);
+        menu.Items.Add(autoSleepMenu);
+        menu.Items.Add(batteryCareMenu);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Open", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
+        menu.Items.Add("Stop", null, (_, _) => Dispatcher.Invoke(StopAutomation));
+        menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(ExitApplication));
+        return (batteryTrayItem, batteryCareStatusItem, smartChargeStatusItem, chargeThresholdStatusItem, fanControlStatusItem, autoEfficiencyStatusItem, startupStatusItem, autoSleepStatusItem, menu);
+    }
+
+    private void ApplyTierFromTray(string key)
+    {
+        if (PowerProfileCatalog.DefaultTiers.TryGetValue(key, out var tier))
+        {
+            ApplyTierWithAdminGuard(tier, ReadTargetWatts(tier.Key));
+        }
+    }
+
+    private void UpdateAdminLabel()
+    {
+        PrivilegesText.Text = _adminService.IsAdministrator()
+            ? "Privileges: administrator"
+            : "Privileges: standard user";
+    }
+
+    private void UpdateTelemetryState()
+    {
+        PowerSourceText.Text = "Power source: unknown";
+        BatteryEstimateText.Text = "Battery: checking...";
+    }
+
+    private void RefreshFanControlState()
+    {
+        var text = _settings.QuietFan ? "Fan control: quiet" : "Fan control: normal";
+        FanControlText.Text = text;
+        _fanControlTrayItem.Text = text;
+    }
+
+    private void RefreshEfficiencyState()
+    {
+        var text = _settings.EfficiencyEnabled
+            ? $"Efficiency rules: {FormatWatchlist(_settings.Watchlist)}"
+            : "Efficiency rules: off";
+        EfficiencyText.Text = text;
+        EfficiencyRulesText.Text = text;
+        _autoEfficiencyTrayItem.Text = _settings.EfficiencyEnabled
+            ? $"Auto efficiency: {FormatWatchlist(_settings.Watchlist)}"
+            : "Auto efficiency: off";
+    }
+
+    private void RefreshAutoSourceState()
+    {
+        AutoSourceText.Text = _settings.AutoSourceEnabled
+            ? $"Automatic profiles: AC={GetTierLabel(_settings.AcTierKey)} | battery={GetTierLabel(_settings.BatteryTierKey)}"
+            : "Automatic profiles: off";
+    }
+
+    private void RefreshStartupState()
+    {
+        _settings.LaunchAtStartup = _startupService.IsEnabled();
+        var text = _settings.LaunchAtStartup ? "Startup: on" : "Startup: off";
+        StartupText.Text = text;
+        _startupTrayItem.Text = text;
+    }
+
+    private void RefreshAutoSleepState()
+    {
+        try
+        {
+            var scheme = _powerService.GetActiveScheme();
+            var (acMinutes, dcMinutes) = _powerService.GetSleepTimeoutMinutes(scheme.Guid);
+            var enabled = (acMinutes ?? 0) > 0 || (dcMinutes ?? 0) > 0;
+            var text = enabled
+                ? $"Auto sleep: on (AC {FormatMinutes(acMinutes)}, battery {FormatMinutes(dcMinutes)})"
+                : "Auto sleep: off";
+            AutoSleepText.Text = text;
+            _autoSleepTrayItem.Text = text;
+        }
+        catch (Exception ex)
+        {
+            AutoSleepText.Text = "Auto sleep: unavailable";
+            _autoSleepTrayItem.Text = "Auto sleep: unavailable";
+            _logger.Info($"Could not read auto sleep state: {ex.Message}");
+        }
+    }
+
+    private static string FormatMinutes(int? minutes) =>
+        minutes is > 0 ? $"{minutes} min" : "off";
+
+    private static string GetTierLabel(string? key)
+    {
+        if (!string.IsNullOrWhiteSpace(key) && PowerProfileCatalog.DefaultTiers.TryGetValue(key, out var tier))
+        {
+            return tier.Label;
+        }
+
+        return key ?? "Unknown";
+    }
+
+    private void RefreshScheme()
+    {
+        try
+        {
+            var scheme = _powerService.GetActiveScheme();
+            SchemeText.Text = $"Scheme: {scheme.Name}";
+        }
+        catch (Exception ex)
+        {
+            SchemeText.Text = "Scheme: unavailable";
+            _logger.Info($"Could not read active power scheme: {ex.Message}");
+        }
+    }
+
+    private void UpdatePowerSourceLabel()
+    {
+        var onAcPower = _powerService.IsOnAcPower();
+        PowerSourceText.Text = onAcPower switch
+        {
+            true => "Power source: AC",
+            false => "Power source: battery",
+            null => "Power source: unknown",
+        };
+    }
+
+    private void RefreshBatteryStatus()
+    {
+        var estimate = _powerService.GetBatteryEstimate();
+        UpdateStatusRefreshInterval(estimate);
+        BatteryEstimateText.Text = $"Battery: {estimate.Summary}";
+        _batteryTrayItem.Text = $"Battery: {estimate.Summary}";
+
+        var batteryCare = _powerService.GetLenovoBatteryCareStatus();
+        _batteryCareStatusItem.Text = $"Lenovo battery care: {batteryCare.Summary}";
+        _smartChargeStatusItem.Text = batteryCare.IsAvailable
+            ? $"Smart charge: {(batteryCare.SmartChargeSupported ? (batteryCare.SmartChargeEnabled ? "on" : "off") : "unavailable")}"
+            : "Smart charge: unavailable";
+        _chargeThresholdStatusItem.Text = batteryCare.IsAvailable
+            ? batteryCare.ChargeThresholdSupported
+                ? batteryCare.ChargeThresholdEnabled && batteryCare.ChargeThresholdStart is not null && batteryCare.ChargeThresholdStop is not null
+                    ? $"Charge threshold: on ({batteryCare.ChargeThresholdStart}-{batteryCare.ChargeThresholdStop}%)"
+                    : "Charge threshold: off"
+                : "Charge threshold: unavailable"
+            : "Charge threshold: unavailable";
+
+        UpdateTrayIcon(estimate);
+        _notifyIcon.Text = BuildTrayToolTip(estimate);
+    }
+
+    private void UpdateStatusRefreshInterval(BatteryEstimate estimate)
+    {
+        var desiredInterval = estimate.IsCharging && estimate.RemainingTime is not null
+            ? TimeSpan.FromSeconds(5)
+            : estimate.RemainingTime is not null
+                ? TimeSpan.FromSeconds(15)
+                : TimeSpan.FromSeconds(30);
+
+        if (_statusTimer.Interval != desiredInterval)
+        {
+            _statusTimer.Interval = desiredInterval;
+        }
+    }
+
+    private void ApplyTierWithAdminGuard(PowerTier baseTier, double? targetOverride)
+    {
+        var result = _adminService.EnsureAdministrator(this, "Applying power tiers", BuildStartupRequest(baseTier.Key, targetOverride));
+        if (result == AdminPromptResult.Relaunching)
+        {
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        if (result != AdminPromptResult.Proceed)
+        {
+            return;
+        }
+
+        ApplyTierInternal(baseTier, targetOverride);
+    }
+
+    private void ApplyTierInternal(PowerTier baseTier, double? targetOverride)
+    {
+        var targetWatts = targetOverride ?? ReadTargetWatts(baseTier.Key);
+        if (targetWatts is null)
+        {
+            MessageBox.Show(this, $"Enter a valid positive watt target for {baseTier.Label}.", "Invalid Watts", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var tier = baseTier.WithPowerBudget(targetWatts.Value);
+
+        try
+        {
+            var scheme = _powerService.ApplyTier(tier, tier.MaxCpuPercent, _settings.QuietFan);
+            _currentTier = tier;
+            _currentProfileKey = baseTier.Key;
+            _currentTargetWatts = targetWatts.Value;
+            _currentCpuPercent = tier.MaxCpuPercent;
+            _currentSourceMode = null;
+            SchemeText.Text = $"Scheme: {scheme.Name}";
+            ModeText.Text = $"Mode: {tier.Label} ({tier.TargetWatts:0.#} W target)";
+            CpuCapText.Text = $"CPU cap: {_currentCpuPercent}%";
+            _settings.TierTargets[baseTier.Key] = targetWatts.Value;
+            SaveSettings();
+            _logger.Info($"{tier.Label} applied at {tier.TargetWatts:0.#} W target with an effective CPU cap of {_currentCpuPercent}%.");
+            _logger.Info("Telemetry remains disabled for responsiveness.");
+            UpdateAutomationTimer();
+            RefreshBatteryStatus();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Power Configuration Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            _logger.Info($"Failed to apply {baseTier.Label}: {ex.Message}");
+        }
+    }
+
+    private void EnableEfficiencyInternal()
+    {
+        var watchlist = ParseWatchlist();
+        if (watchlist.Count == 0)
+        {
+            MessageBox.Show(this, "Enter one or more process names such as Discord.exe.", "No Apps Listed", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _settings.EfficiencyEnabled = true;
+        _settings.Watchlist = NormalizeWatchlistForStorage(WatchlistBox.Text);
+        _handledEfficiencyPids.Clear();
+        SaveSettings();
+        RefreshEfficiencyState();
+        _logger.Info($"Auto efficiency mode enabled for: {string.Join(", ", watchlist.OrderBy(item => item))}.");
+        UpdateAutomationTimer();
+    }
+
+    private void DisableEfficiencyInternal()
+    {
+        _settings.EfficiencyEnabled = false;
+        _handledEfficiencyPids.Clear();
+        SaveSettings();
+        RefreshEfficiencyState();
+        _logger.Info("Auto efficiency mode disabled.");
+        UpdateAutomationTimer();
+    }
+
+    private void ApplyEfficiencyRules()
+    {
+        if (!_settings.EfficiencyEnabled)
+        {
+            return;
+        }
+
+        var watchlist = ParseWatchlist();
+        if (watchlist.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (pid, name) in _powerService.ListProcesses())
+        {
+            if (!watchlist.Contains(name.ToLowerInvariant()) || _handledEfficiencyPids.Contains(pid))
+            {
+                continue;
+            }
+
+            try
+            {
+                _powerService.EnableEfficiencyMode(pid);
+                _handledEfficiencyPids.Add(pid);
+                _logger.Info($"Enabled efficiency mode for {name} ({pid}).");
+            }
+            catch (Exception ex)
+            {
+                _logger.Info($"Could not set efficiency mode for {name} ({pid}): {ex.Message}");
+            }
+        }
+    }
+
+    private void ApplyPowerSourceProfile(bool force = false)
+    {
+        var onAcPower = _powerService.IsOnAcPower();
+        if (onAcPower is null)
+        {
+            PowerSourceText.Text = "Power source: unknown";
+            return;
+        }
+
+        UpdatePowerSourceLabel();
+        var desiredSource = onAcPower.Value ? "ac" : "battery";
+        if (!force && desiredSource == _currentSourceMode)
+        {
+            return;
+        }
+
+        var tierKey = onAcPower.Value
+            ? (AcProfileComboBox.SelectedValue as string ?? "high")
+            : (BatteryProfileComboBox.SelectedValue as string ?? "low");
+
+        if (!PowerProfileCatalog.DefaultTiers.TryGetValue(tierKey, out var tier))
+        {
+            _logger.Info($"Unknown auto source tier '{tierKey}'.");
+            return;
+        }
+
+        _currentSourceMode = desiredSource;
+        _logger.Info($"Power source changed to {desiredSource}. Applying {tier.Label} profile.");
+        ApplyTierInternal(tier, ReadTargetWatts(tier.Key));
+    }
+
+    private void UpdateAutomationTimer()
+    {
+        if (_settings.AutoSourceEnabled || _settings.EfficiencyEnabled)
+        {
+            if (!_automationTimer.IsEnabled)
+            {
+                _automationTimer.Start();
+            }
+
+            return;
+        }
+
+        _automationTimer.Stop();
+    }
+
+    private void SaveSettings()
+    {
+        _settings.Watchlist = NormalizeWatchlistForStorage(WatchlistBox.Text);
+        _settings.AcTierKey = AcProfileComboBox.SelectedValue as string ?? "high";
+        _settings.BatteryTierKey = BatteryProfileComboBox.SelectedValue as string ?? "low";
+        _settings.LaunchAtStartup = _startupService.IsEnabled();
+        _settings.TierTargets["high"] = ReadTargetWatts("high") ?? PowerProfileCatalog.DefaultTiers["high"].TargetWatts;
+        _settings.TierTargets["mid"] = ReadTargetWatts("mid") ?? PowerProfileCatalog.DefaultTiers["mid"].TargetWatts;
+        _settings.TierTargets["low"] = ReadTargetWatts("low") ?? PowerProfileCatalog.DefaultTiers["low"].TargetWatts;
+        _settingsService.Save(_settings);
+    }
+
+    private StartupRequest BuildStartupRequest(string? tierKey = null, double? tierTargetWatts = null)
+    {
+        return new StartupRequest(
+            tierKey,
+            tierTargetWatts,
+            _settings.EfficiencyEnabled,
+            NormalizeWatchlistForStorage(WatchlistBox.Text),
+            _settings.QuietFan,
+            _settings.AutoSourceEnabled,
+            AcProfileComboBox.SelectedValue as string,
+            BatteryProfileComboBox.SelectedValue as string,
+            _isHiddenToTray);
+    }
+
+    private HashSet<string> ParseWatchlist()
+    {
+        return WatchlistBox.Text
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(item => item.ToLowerInvariant())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string FormatWatchlist(string watchlist)
+    {
+        var items = watchlist
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return items.Length == 0 ? "off" : string.Join(", ", items);
+    }
+
+    private static string NormalizeWatchlistForEditor(string watchlist)
+    {
+        var items = watchlist
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        return string.Join(Environment.NewLine, items);
+    }
+
+    private static string NormalizeWatchlistForStorage(string watchlist)
+    {
+        var items = watchlist
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        return string.Join(", ", items);
+    }
+
+    private double? ReadTargetWatts(string key)
+    {
+        var text = key switch
+        {
+            "high" => HighWattsBox.Text,
+            "mid" => MidWattsBox.Text,
+            "low" => LowWattsBox.Text,
+            _ => null,
+        };
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var watts) && watts > 0
+            ? watts
+            : null;
+    }
+
+    private void SetTierWattsText(string key, double watts)
+    {
+        var formatted = watts.ToString("0.##", CultureInfo.InvariantCulture);
+        switch (key)
+        {
+            case "high":
+                HighWattsBox.Text = formatted;
+                break;
+            case "mid":
+                MidWattsBox.Text = formatted;
+                break;
+            case "low":
+                LowWattsBox.Text = formatted;
+                break;
+        }
+    }
+
+    private void HideToTray()
+    {
+        if (_isHiddenToTray)
+        {
+            return;
+        }
+
+        _isHiddenToTray = true;
+        Hide();
+        _notifyIcon.ShowBalloonTip(1800, "Windows Power Turner", "The app is still running in the notification area.", Forms.ToolTipIcon.Info);
+        _logger.Info("App hidden to tray. Double-click the tray icon to reopen it.");
+    }
+
+    private void RegisterGlobalHotkeys()
+    {
+        if (_hotkeysRegistered)
+        {
+            return;
+        }
+
+        if (PresentationSource.FromVisual(this) is not HwndSource source)
+        {
+            return;
+        }
+
+        source.AddHook(WndProc);
+        RegisterHotkey(source.Handle, HotkeyHighPerformance, VkF1, "Ctrl+F1");
+        RegisterHotkey(source.Handle, HotkeyBalanced, VkF2, "Ctrl+F2");
+        RegisterHotkey(source.Handle, HotkeyPowerSaving, VkF3, "Ctrl+F3");
+        RegisterHotkey(source.Handle, HotkeyFanControl, VkF4, "Ctrl+F4");
+        _hotkeysRegistered = true;
+    }
+
+    private void RegisterHotkey(IntPtr handle, int id, uint virtualKey, string label)
+    {
+        if (!RegisterHotKey(handle, id, ModControl, virtualKey))
+        {
+            var error = Marshal.GetLastWin32Error();
+            _logger.Info($"Could not register global hotkey {label} (error {error}).");
+        }
+        else
+        {
+            _logger.Info($"Registered global hotkey {label}.");
+        }
+    }
+
+    private void UnregisterGlobalHotkeys()
+    {
+        if (!_hotkeysRegistered || PresentationSource.FromVisual(this) is not HwndSource source)
+        {
+            return;
+        }
+
+        source.RemoveHook(WndProc);
+        UnregisterHotKey(source.Handle, HotkeyHighPerformance);
+        UnregisterHotKey(source.Handle, HotkeyBalanced);
+        UnregisterHotKey(source.Handle, HotkeyPowerSaving);
+        UnregisterHotKey(source.Handle, HotkeyFanControl);
+        _hotkeysRegistered = false;
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotKey)
+        {
+            HandleGlobalHotkey(wParam.ToInt32());
+            handled = true;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void HandleGlobalHotkey(int id)
+    {
+        switch (id)
+        {
+            case HotkeyHighPerformance:
+                _logger.Info("Global hotkey Ctrl+F1 pressed.");
+                ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["high"], ReadTargetWatts("high"));
+                break;
+            case HotkeyBalanced:
+                _logger.Info("Global hotkey Ctrl+F2 pressed.");
+                ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["mid"], ReadTargetWatts("mid"));
+                break;
+            case HotkeyPowerSaving:
+                _logger.Info("Global hotkey Ctrl+F3 pressed.");
+                ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["low"], ReadTargetWatts("low"));
+                break;
+            case HotkeyFanControl:
+                _logger.Info("Global hotkey Ctrl+F4 pressed.");
+                SetQuietFan(!_settings.QuietFan);
+                break;
+        }
+    }
+
+    private void ShowFromTray()
+    {
+        _isHiddenToTray = false;
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void StopAutomation()
+    {
+        _settings.AutoSourceEnabled = false;
+        _settings.EfficiencyEnabled = false;
+        _currentSourceMode = null;
+        _handledEfficiencyPids.Clear();
+        SaveSettings();
+        RefreshEfficiencyState();
+        RefreshAutoSourceState();
+        UpdateAutomationTimer();
+        _logger.Info("Automation stopped. The current power plan remains active until you change it.");
+        RefreshBatteryStatus();
+    }
+
+    private void OpenLogFolder()
+    {
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = _settingsService.RootPath,
+            UseShellExecute = true,
+        });
+    }
+
+    private void ExitApplication()
+    {
+        _allowClose = true;
+        Close();
+    }
+
+    private void Logger_OnMessageLogged(string message)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            ActivityLogTextBox.AppendText(message + Environment.NewLine);
+            ActivityLogTextBox.ScrollToEnd();
+        });
+    }
+
+    private void AutomationTimer_OnTick(object? sender, EventArgs e)
+    {
+        if (_settings.AutoSourceEnabled)
+        {
+            ApplyPowerSourceProfile();
+        }
+
+        if (_settings.EfficiencyEnabled)
+        {
+            ApplyEfficiencyRules();
+        }
+    }
+
+    private void StatusTimer_OnTick(object? sender, EventArgs e) => RefreshBatteryStatus();
+
+    private void MainWindow_OnStateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            HideToTray();
+        }
+    }
+
+    private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose)
+        {
+            _statusTimer.Stop();
+            UnregisterGlobalHotkeys();
+            _notifyIcon.Visible = false;
+            _notifyIcon.Dispose();
+            _trayIcon?.Dispose();
+            _logger.MessageLogged -= Logger_OnMessageLogged;
+            return;
+        }
+
+        e.Cancel = true;
+        HideToTray();
+    }
+
+    private void ApplyHighButton_OnClick(object sender, RoutedEventArgs e) =>
+        ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["high"], ReadTargetWatts("high"));
+
+    private void ApplyMidButton_OnClick(object sender, RoutedEventArgs e) =>
+        ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["mid"], ReadTargetWatts("mid"));
+
+    private void ApplyLowButton_OnClick(object sender, RoutedEventArgs e) =>
+        ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["low"], ReadTargetWatts("low"));
+
+    private void RefreshSchemeButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        RefreshScheme();
+        UpdatePowerSourceLabel();
+        RefreshBatteryStatus();
+        RefreshStartupState();
+        RefreshAutoSleepState();
+        SaveSettings();
+    }
+
+    private void MinimizeToTrayButton_OnClick(object sender, RoutedEventArgs e) => HideToTray();
+
+    private void SetQuietFan(bool enabled)
+    {
+        if (_settings.QuietFan == enabled)
+        {
+            RefreshFanControlState();
+            return;
+        }
+
+        _settings.QuietFan = enabled;
+        SaveSettings();
+        RefreshFanControlState();
+        var state = enabled ? "enabled" : "disabled";
+        _logger.Info($"Quiet fan bias {state}.");
+
+        if (_currentProfileKey is null)
+        {
+            _logger.Info("Quiet fan bias will take effect the next time you apply a profile.");
+            return;
+        }
+
+        var result = _adminService.EnsureAdministrator(this, "Applying quiet fan bias", BuildStartupRequest(_currentProfileKey, _currentTargetWatts));
+        if (result == AdminPromptResult.Relaunching)
+        {
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        if (result != AdminPromptResult.Proceed)
+        {
+            return;
+        }
+
+        _logger.Info($"Reapplying {PowerProfileCatalog.DefaultTiers[_currentProfileKey].Label} so the quiet-fan change takes effect.");
+        ApplyTierInternal(PowerProfileCatalog.DefaultTiers[_currentProfileKey], _currentTargetWatts);
+    }
+
+    private void EnableQuietFanButton_OnClick(object sender, RoutedEventArgs e) => SetQuietFan(true);
+
+    private void DisableQuietFanButton_OnClick(object sender, RoutedEventArgs e) => SetQuietFan(false);
+
+    private void EnableAutoSourceButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var pendingRequest = BuildStartupRequest() with { AutoSourceEnabled = true };
+        var result = _adminService.EnsureAdministrator(this, "Automatic AC and battery switching", pendingRequest);
+        if (result == AdminPromptResult.Relaunching)
+        {
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        if (result != AdminPromptResult.Proceed)
+        {
+            return;
+        }
+
+        _settings.AutoSourceEnabled = true;
+        SaveSettings();
+        _logger.Info($"Automatic source switching enabled: AC={_settings.AcTierKey} | battery={_settings.BatteryTierKey}.");
+        RefreshAutoSourceState();
+        UpdateAutomationTimer();
+        ApplyPowerSourceProfile(force: true);
+    }
+
+    private void DisableAutoSourceButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _settings.AutoSourceEnabled = false;
+        _currentSourceMode = null;
+        SaveSettings();
+        RefreshAutoSourceState();
+        UpdateAutomationTimer();
+        _logger.Info("Automatic AC and battery switching disabled.");
+    }
+
+    private void EnableEfficiencyButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var pendingRequest = BuildStartupRequest() with { EnableEfficiency = true };
+        var result = _adminService.EnsureAdministrator(this, "Auto efficiency mode", pendingRequest);
+        if (result == AdminPromptResult.Relaunching)
+        {
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        if (result != AdminPromptResult.Proceed)
+        {
+            return;
+        }
+
+        EnableEfficiencyInternal();
+    }
+
+    private void EnableEfficiencyFromTray()
+    {
+        EnableEfficiencyButton_OnClick(this, new RoutedEventArgs());
+    }
+
+    private void DisableEfficiencyButton_OnClick(object sender, RoutedEventArgs e) => DisableEfficiencyInternal();
+
+    private void EnableStartupButton_OnClick(object sender, RoutedEventArgs e) => SetStartupEnabled(true);
+
+    private void DisableStartupButton_OnClick(object sender, RoutedEventArgs e) => SetStartupEnabled(false);
+
+    private void EnableAutoSleepButton_OnClick(object sender, RoutedEventArgs e) => SetAutoSleepEnabled(true);
+
+    private void DisableAutoSleepButton_OnClick(object sender, RoutedEventArgs e) => SetAutoSleepEnabled(false);
+
+    private void SetStartupEnabled(bool enabled)
+    {
+        try
+        {
+            var executablePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(executablePath))
+            {
+                throw new InvalidOperationException("Could not determine the installed executable path.");
+            }
+
+            _startupService.SetEnabled(enabled, executablePath);
+            _settings.LaunchAtStartup = enabled;
+            SaveSettings();
+            RefreshStartupState();
+            _logger.Info(enabled
+                ? "Windows startup enabled."
+                : "Windows startup disabled.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Startup Update Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            _logger.Info($"Startup update failed: {ex.Message}");
+        }
+    }
+
+    private void SetAutoSleepEnabled(bool enabled)
+    {
+        try
+        {
+            var scheme = _powerService.GetActiveScheme();
+            var (currentAcMinutes, currentDcMinutes) = _powerService.GetSleepTimeoutMinutes(scheme.Guid);
+
+            if (!enabled)
+            {
+                if ((currentAcMinutes ?? 0) > 0)
+                {
+                    _settings.SleepRestoreAcMinutes = currentAcMinutes!.Value;
+                }
+
+                if ((currentDcMinutes ?? 0) > 0)
+                {
+                    _settings.SleepRestoreDcMinutes = currentDcMinutes!.Value;
+                }
+
+                _powerService.SetSleepTimeoutMinutes(scheme.Guid, 0, 0);
+            }
+            else
+            {
+                var acMinutes = _settings.SleepRestoreAcMinutes > 0 ? _settings.SleepRestoreAcMinutes : 30;
+                var dcMinutes = _settings.SleepRestoreDcMinutes > 0 ? _settings.SleepRestoreDcMinutes : 15;
+                _powerService.SetSleepTimeoutMinutes(scheme.Guid, acMinutes, dcMinutes);
+            }
+
+            SaveSettings();
+            RefreshAutoSleepState();
+            _logger.Info(enabled
+                ? "Auto sleep enabled."
+                : "Auto sleep disabled.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Auto Sleep Update Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            _logger.Info($"Auto sleep update failed: {ex.Message}");
+        }
+    }
+
+    private void WatchlistBox_OnTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (_settings is null)
+        {
+            return;
+        }
+
+        SaveSettings();
+        if (_settings.EfficiencyEnabled)
+        {
+            _handledEfficiencyPids.Clear();
+            RefreshEfficiencyState();
+        }
+    }
+
+    private void StopAutomationButton_OnClick(object sender, RoutedEventArgs e) => StopAutomation();
+
+    private void OpenLogFolderButton_OnClick(object sender, RoutedEventArgs e) => OpenLogFolder();
+
+    private void ExitButton_OnClick(object sender, RoutedEventArgs e) => ExitApplication();
+
+    private void SetChargeThresholdFromTray(bool enabled)
+    {
+        var request = BuildStartupRequest(_currentProfileKey, _currentTargetWatts);
+        var actionName = enabled ? "Enabling Lenovo battery threshold" : "Disabling Lenovo battery threshold";
+        var result = _adminService.EnsureAdministrator(this, actionName, request);
+        if (result == AdminPromptResult.Relaunching)
+        {
+            _allowClose = true;
+            Close();
+            return;
+        }
+
+        if (result != AdminPromptResult.Proceed)
+        {
+            return;
+        }
+
+        try
+        {
+            _powerService.SetLenovoChargeThreshold(enabled);
+            _logger.Info(enabled
+                ? "Lenovo charge threshold enabled at 75-80%."
+                : "Lenovo charge threshold disabled.");
+            RefreshBatteryStatus();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Battery Care Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            _logger.Info($"Battery care update failed: {ex.Message}");
+        }
+    }
+
+    private string BuildTrayToolTip(BatteryEstimate estimate)
+    {
+        var parts = new List<string> { estimate.Summary };
+        if (estimate.BatteryRateWatts is not null)
+        {
+            parts.Add(FormatBatteryRateText(estimate.BatteryRateWatts.Value));
+        }
+
+        parts.Add(BuildCompactModeText());
+        var text = string.Join(" | ", parts);
+        return text.Length <= 63 ? text : text[..63];
+    }
+
+    private static string FormatBatteryRateText(double batteryRateWatts)
+    {
+        var magnitude = Math.Abs(batteryRateWatts).ToString("0.0", CultureInfo.InvariantCulture);
+        return batteryRateWatts > 0
+            ? $"{magnitude}W in"
+            : $"{magnitude}W out";
+    }
+
+    private string BuildCompactModeText()
+    {
+        if (_currentTier is null)
+        {
+            return "idle";
+        }
+
+        var label = _currentTier.Key.ToLowerInvariant() switch
+        {
+            "high" => "High",
+            "mid" => "Balanced",
+            "low" => "Saving",
+            _ => _currentTier.Label,
+        };
+
+        return $"{label} {_currentCpuPercent}%";
+    }
+
+    private void UpdateTrayIcon(BatteryEstimate estimate)
+    {
+        var newIcon = CreateBatteryTrayIcon(estimate, _currentTier?.Key, _settings.QuietFan);
+        var previousIcon = _trayIcon;
+        _trayIcon = newIcon;
+        _notifyIcon.Icon = newIcon;
+        previousIcon?.Dispose();
+    }
+
+    private static Icon CreateBatteryTrayIcon(BatteryEstimate estimate, string? tierKey, bool quietFanEnabled)
+    {
+        using var bitmap = new Bitmap(16, 16);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = SmoothingMode.HighQuality;
+        graphics.Clear(Color.Transparent);
+
+        var accentColor = GetModeAccentColor(tierKey);
+        using var textFont = new System.Drawing.Font("Segoe UI Semilight", 6.1f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
+        using var compactTextFont = new System.Drawing.Font("Segoe UI Semilight", 8.2f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
+        using var smallTextFont = new System.Drawing.Font("Segoe UI Semilight", 5.3f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
+
+        if (estimate.RemainingTime is not null)
+        {
+            DrawRemainingTimeIcon(graphics, estimate, tierKey, quietFanEnabled, compactTextFont, smallTextFont);
+            var handleWithText = bitmap.GetHicon();
+            try
+            {
+                using var temporaryTextIcon = System.Drawing.Icon.FromHandle(handleWithText);
+                return (Icon)temporaryTextIcon.Clone();
+            }
+            finally
+            {
+                DestroyIcon(handleWithText);
+            }
+        }
+
+        if (estimate.IsOnAcPower == true)
+        {
+            DrawBoltBadgeIcon(graphics, accentColor, quietFanEnabled);
+        }
+        else
+        {
+            var fallbackText = estimate.Percentage is int percentage
+                ? Math.Clamp(percentage, 0, 99).ToString(CultureInfo.InvariantCulture)
+                : "DC";
+            DrawBadgeTextIcon(graphics, accentColor, quietFanEnabled, fallbackText, textFont, smallTextFont);
+        }
+
+        var handle = bitmap.GetHicon();
+        try
+        {
+            using var temporaryIcon = System.Drawing.Icon.FromHandle(handle);
+            return (Icon)temporaryIcon.Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
+
+    private static void DrawRemainingTimeIcon(
+        Graphics graphics,
+        BatteryEstimate estimate,
+        string? tierKey,
+        bool quietFanEnabled,
+        System.Drawing.Font compactTextFont,
+        System.Drawing.Font smallTextFont)
+    {
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        var backgroundColor = GetModeAccentColor(tierKey);
+        using var textBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var backgroundBrush = new SolidBrush(backgroundColor);
+        using var badgePath = CreateFullIconBackground();
+
+        graphics.FillPath(backgroundBrush, badgePath);
+        ApplyQuietTexture(graphics, badgePath, quietFanEnabled);
+        DrawCompactHourText(graphics, estimate.RemainingTime.GetValueOrDefault().TotalHours, textBrush, compactTextFont, smallTextFont);
+    }
+
+    private static void DrawCompactHourText(
+        Graphics graphics,
+        double totalHours,
+        Brush textBrush,
+        System.Drawing.Font compactTextFont,
+        System.Drawing.Font smallTextFont)
+    {
+        var clampedHours = Math.Clamp(Math.Round(totalHours, 1), 0.0, 99.9);
+        if (clampedHours >= 10.0)
+        {
+            DrawCenteredText(
+                graphics,
+                Math.Clamp((int)Math.Round(clampedHours), 10, 99).ToString(CultureInfo.InvariantCulture),
+                smallTextFont,
+                textBrush,
+                new RectangleF(-0.1f, -0.25f, 16.2f, 16.2f));
+            return;
+        }
+
+        var wholeHours = (int)Math.Floor(clampedHours);
+        var tenthHours = (int)Math.Round((clampedHours - wholeHours) * 10);
+        if (tenthHours == 10)
+        {
+            wholeHours = Math.Min(99, wholeHours + 1);
+            tenthHours = 0;
+        }
+
+        var wholeText = wholeHours.ToString(CultureInfo.InvariantCulture);
+        var tenthText = tenthHours.ToString(CultureInfo.InvariantCulture);
+        var font = wholeText.Length == 1 ? compactTextFont : smallTextFont;
+        using var format = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Near,
+            FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
+        };
+
+        var wholeSize = graphics.MeasureString(wholeText, font, PointF.Empty, format);
+        var tenthSize = graphics.MeasureString(tenthText, font, PointF.Empty, format);
+        const float dotWidth = 1.15f;
+        const float gap = 0.25f;
+        var totalWidth = wholeSize.Width + dotWidth + tenthSize.Width + (gap * 2);
+        var startX = Math.Max(-0.2f, (16.0f - totalWidth) / 2.0f);
+        var baselineY = wholeText.Length == 1 ? -1.05f : 0.05f;
+        var dotCenterY = wholeText.Length == 1 ? 10.7f : 10.1f;
+
+        graphics.DrawString(wholeText, font, textBrush, new PointF(startX, baselineY), format);
+        var dotX = startX + wholeSize.Width + gap;
+        using var dotBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        graphics.FillEllipse(dotBrush, dotX, dotCenterY, dotWidth, dotWidth);
+        graphics.DrawString(tenthText, font, textBrush, new PointF(dotX + dotWidth + gap, baselineY), format);
+    }
+
+    private static void DrawCenteredText(
+        Graphics graphics,
+        string text,
+        System.Drawing.Font font,
+        Brush textBrush,
+        RectangleF layout)
+    {
+        using var format = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap,
+        };
+        graphics.DrawString(text, font, textBrush, layout, format);
+    }
+
+    private static void DrawBadgeTextIcon(
+        Graphics graphics,
+        Color backgroundColor,
+        bool quietFanEnabled,
+        string text,
+        System.Drawing.Font largeFont,
+        System.Drawing.Font smallFont)
+    {
+        graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var textBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var backgroundBrush = new SolidBrush(backgroundColor);
+        using var badgePath = CreateFullIconBackground();
+        using var format = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap,
+        };
+        var font = text.Length == 1 ? largeFont : smallFont;
+        var layout = text.Length == 1
+            ? new RectangleF(-0.2f, -0.35f, 16.4f, 16.4f)
+            : new RectangleF(-0.1f, -0.25f, 16.2f, 16.2f);
+
+        graphics.FillPath(backgroundBrush, badgePath);
+        ApplyQuietTexture(graphics, badgePath, quietFanEnabled);
+        graphics.DrawString(text, font, textBrush, layout, format);
+    }
+
+    private static void DrawBoltBadgeIcon(Graphics graphics, Color backgroundColor, bool quietFanEnabled)
+    {
+        using var backgroundBrush = new SolidBrush(backgroundColor);
+        using var boltBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var badgePath = CreateFullIconBackground();
+        graphics.FillPath(backgroundBrush, badgePath);
+        ApplyQuietTexture(graphics, badgePath, quietFanEnabled);
+
+        PointF[] bolt =
+        [
+            new(8.7f, 1.8f),
+            new(5.4f, 7.2f),
+            new(8.1f, 7.2f),
+            new(6.5f, 13.8f),
+            new(10.9f, 7.0f),
+            new(8.4f, 7.0f),
+        ];
+        graphics.FillPolygon(boltBrush, bolt);
+    }
+
+    private static void ApplyQuietTexture(Graphics graphics, GraphicsPath badgePath, bool quietFanEnabled)
+    {
+        if (!quietFanEnabled)
+        {
+            return;
+        }
+
+        using var hatchBrush = new HatchBrush(HatchStyle.ForwardDiagonal, Color.FromArgb(85, 0, 0, 0), Color.Transparent);
+        graphics.FillPath(hatchBrush, badgePath);
+    }
+
+    private static GraphicsPath CreateFullIconBackground()
+    {
+        var path = new GraphicsPath();
+        path.AddRectangle(new RectangleF(0.0f, 0.0f, 16.0f, 16.0f));
+        return path;
+    }
+
+    private static Color GetModeAccentColor(string? tierKey)
+    {
+        return tierKey?.ToLowerInvariant() switch
+        {
+            "high" => Color.FromArgb(255, 198, 40, 40),
+            "mid" => Color.FromArgb(255, 52, 120, 246),
+            "low" => Color.FromArgb(255, 46, 125, 50),
+            _ => Color.FromArgb(255, 35, 64, 77),
+        };
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+}

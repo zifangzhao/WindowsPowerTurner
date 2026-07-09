@@ -1,0 +1,16 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+.vs/
+*.user
+*.suo
+*.cache
+*.log
+src/AutoResearch.PowerTuner/bin/
+src/AutoResearch.PowerTuner/obj/
+artifacts/
+artifacts_manual_*.png

@@ -1,0 +1,241 @@
+<Window x:Class="AutoResearch.PowerTuner.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Windows Power Turner"
+        Height="760"
+        Width="1120"
+        MinHeight="680"
+        MinWidth="980">
+  <Grid>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <Grid Margin="24">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0"
+                Background="#23404D"
+                CornerRadius="26"
+                Padding="26"
+                Margin="0,0,0,18">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="Windows Power Turner"
+                         FontSize="28"
+                         FontWeight="SemiBold"
+                         Foreground="White" />
+              <TextBlock Margin="0,8,0,0"
+                         Foreground="#EAF3F5"
+                         FontSize="14"
+                         Text="A native WPF rewrite focused on fixed-profile power control, core biasing, quiet thermal behavior, and automatic efficiency rules. Telemetry stays off by design to keep the app responsive." />
+            </StackPanel>
+            <StackPanel Grid.Column="1"
+                        VerticalAlignment="Center">
+              <Button x:Name="RefreshSchemeButton"
+                      Content="Refresh Scheme"
+                      Width="150"
+                      Click="RefreshSchemeButton_OnClick" />
+              <Button x:Name="MinimizeToTrayButton"
+                      Content="Minimize To Tray"
+                      Width="150"
+                      Click="MinimizeToTrayButton_OnClick" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}">
+          <UniformGrid Columns="2">
+            <StackPanel Margin="0,0,12,0">
+              <TextBlock x:Name="PrivilegesText" FontWeight="SemiBold" />
+              <TextBlock x:Name="ModeText" Margin="0,6,0,0" />
+              <TextBlock x:Name="CpuCapText" Margin="0,6,0,0" />
+              <TextBlock x:Name="PowerSourceText" Margin="0,6,0,0" />
+              <TextBlock x:Name="BatteryEstimateText" Margin="0,6,0,0" />
+            </StackPanel>
+            <StackPanel>
+              <TextBlock x:Name="SchemeText" FontWeight="SemiBold" />
+              <TextBlock Text="Power monitoring: battery watts in tray tooltip when available" Margin="0,6,0,0" />
+              <TextBlock x:Name="EfficiencyText" Margin="0,6,0,0" />
+              <TextBlock Text="Telemetry status: Windows battery API only" Margin="0,6,0,0" />
+            </StackPanel>
+          </UniformGrid>
+        </Border>
+
+        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,6">
+          <Border Style="{StaticResource CardBorderStyle}">
+            <StackPanel>
+              <TextBlock Text="High Performance" FontSize="22" FontWeight="SemiBold" />
+              <TextBlock Margin="0,10,0,12"
+                         Text="P-core biased with parking effectively off, efficient-aggressive turbo, and restored performance-oriented system power behavior." />
+              <TextBlock Text="Target watts" FontWeight="SemiBold" />
+              <TextBox x:Name="HighWattsBox" />
+              <TextBlock Text="CPU window 5-100% | EPP 0 | Boost 4" Margin="0,0,0,12" />
+              <Button Content="Apply High Performance" Click="ApplyHighButton_OnClick" />
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBorderStyle}">
+            <StackPanel>
+              <TextBlock Text="Balanced" FontSize="22" FontWeight="SemiBold" />
+              <TextBlock Margin="0,10,0,12"
+                         Text="Efficiency-first 10-15W tuning with immediate parking, efficient-core scheduling, and only power-efficient boost behavior." />
+              <TextBlock Text="Target watts" FontWeight="SemiBold" />
+              <TextBox x:Name="MidWattsBox" />
+              <TextBlock Text="CPU window 5-100% | EPP 100 | Boost 3" Margin="0,0,0,12" />
+              <Button Content="Apply Balanced" Click="ApplyMidButton_OnClick" />
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+            <StackPanel>
+              <TextBlock Text="Power Saving" FontSize="22" FontWeight="SemiBold" />
+              <TextBlock Margin="0,10,0,12"
+                         Text="Push Windows hard toward minimum CPU and platform power draw with strict efficient-core scheduling plus non-display saver extras." />
+              <TextBlock Text="Target watts" FontWeight="SemiBold" />
+              <TextBox x:Name="LowWattsBox" />
+              <TextBlock Text="CPU window 0-35% | EPP 100 | Boost 0" Margin="0,0,0,12" />
+              <Button Content="Apply Power Saving" Click="ApplyLowButton_OnClick" />
+            </StackPanel>
+          </Border>
+        </UniformGrid>
+
+        <UniformGrid Grid.Row="3" Columns="3" Margin="0,0,0,12">
+          <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,12,12">
+            <StackPanel>
+              <TextBlock Text="Fan Control" FontSize="18" FontWeight="SemiBold" />
+              <TextBlock Margin="0,8,0,12"
+                         Text="Quiet fan keeps the selected power plan intact, but requests the Windows saver overlay so Lenovo can bias the fan toward passive behavior." />
+              <TextBlock x:Name="FanControlText"
+                         Margin="0,0,0,12"
+                         FontWeight="SemiBold"
+                         Text="Fan control: normal" />
+              <WrapPanel>
+                <Button Content="Enable Quiet Fan" Click="EnableQuietFanButton_OnClick" />
+                <Button Content="Disable Quiet Fan"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="DisableQuietFanButton_OnClick" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,12,12">
+            <StackPanel>
+              <TextBlock Text="Automatic Profiles" FontSize="18" FontWeight="SemiBold" />
+              <TextBlock Margin="0,8,0,12"
+                         Text="Automatic AC and battery switching stays separate from fan control and efficiency rules." />
+              <TextBlock x:Name="AutoSourceText"
+                         Margin="0,0,0,12"
+                         FontWeight="SemiBold"
+                         Text="Automatic profiles: off" />
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="AC profile" VerticalAlignment="Center" Margin="0,0,10,10" />
+                <ComboBox x:Name="AcProfileComboBox"
+                          Width="140"
+                          DisplayMemberPath="Label"
+                          SelectedValuePath="Key" />
+                <TextBlock Text="Battery profile" VerticalAlignment="Center" Margin="8,0,10,10" />
+                <ComboBox x:Name="BatteryProfileComboBox"
+                          Width="140"
+                          DisplayMemberPath="Label"
+                          SelectedValuePath="Key" />
+              </StackPanel>
+              <WrapPanel Margin="0,0,0,12">
+                <Button Content="Enable Auto AC/Battery" Click="EnableAutoSourceButton_OnClick" />
+                <Button Content="Disable Auto Switching"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="DisableAutoSourceButton_OnClick" />
+              </WrapPanel>
+              <TextBlock x:Name="StartupText"
+                         Margin="0,0,0,12"
+                         FontWeight="SemiBold"
+                         Text="Startup: off" />
+              <WrapPanel>
+                <Button Content="Enable Startup" Click="EnableStartupButton_OnClick" />
+                <Button Content="Disable Startup"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="DisableStartupButton_OnClick" />
+              </WrapPanel>
+              <TextBlock x:Name="AutoSleepText"
+                         Margin="0,12,0,12"
+                         FontWeight="SemiBold"
+                         Text="Auto sleep: checking..." />
+              <WrapPanel>
+                <Button Content="Enable Auto Sleep" Click="EnableAutoSleepButton_OnClick" />
+                <Button Content="Disable Auto Sleep"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="DisableAutoSleepButton_OnClick" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+            <StackPanel>
+              <TextBlock Text="Auto Efficiency" FontSize="18" FontWeight="SemiBold" />
+              <TextBlock Margin="0,8,0,12"
+                         Text="Add background apps here and the app will push them into Windows efficiency mode with a lower scheduler priority whenever they appear." />
+              <TextBlock x:Name="EfficiencyRulesText"
+                         Margin="0,0,0,12"
+                         FontWeight="SemiBold"
+                         Text="Efficiency rules: off" />
+              <TextBlock Text="Process names" FontWeight="SemiBold" />
+              <TextBox x:Name="WatchlistBox"
+                       MinHeight="110"
+                       AcceptsReturn="True"
+                       VerticalScrollBarVisibility="Auto"
+                       TextChanged="WatchlistBox_OnTextChanged" />
+              <TextBlock Margin="0,6,0,12"
+                         Text="One app per line is supported. Commas and semicolons also work." />
+              <WrapPanel>
+                <Button Content="Enable Auto Efficiency" Click="EnableEfficiencyButton_OnClick" />
+                <Button Content="Disable Auto Efficiency"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="DisableEfficiencyButton_OnClick" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </UniformGrid>
+
+        <Border Grid.Row="4" Style="{StaticResource CardBorderStyle}" Margin="0">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <DockPanel Grid.Row="0" Margin="0,0,0,12">
+              <StackPanel DockPanel.Dock="Left">
+                <TextBlock Text="Activity" FontSize="18" FontWeight="SemiBold" />
+                <TextBlock Margin="0,6,0,0" Text="Logs are stored in AppData so the deployed app can keep a stable debug trail." />
+              </StackPanel>
+              <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+                <Button Content="Stop Automation"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="StopAutomationButton_OnClick" />
+                <Button Content="Open Log Folder"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="OpenLogFolderButton_OnClick" />
+                <Button Content="Exit" Click="ExitButton_OnClick" />
+              </WrapPanel>
+            </DockPanel>
+            <TextBox x:Name="ActivityLogTextBox"
+                     Grid.Row="1"
+                     IsReadOnly="True"
+                     VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Disabled"
+                     TextWrapping="Wrap"
+                     Background="#FFFDF8"
+                     FontFamily="Consolas"
+                     MinHeight="220" />
+          </Grid>
+        </Border>
+      </Grid>
+    </ScrollViewer>
+  </Grid>
+</Window>
