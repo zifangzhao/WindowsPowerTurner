@@ -42,7 +42,7 @@ class PowerTunerApp:
         self.current_source_mode: str | None = None
         self.efficiency_enabled = False
         self.efficiency_watchlist: set[str] = set()
-        self.efficiency_handled_pids: set[int] = set()
+        self.efficiency_handled_processes: dict[int, str] = {}
         self.auto_source_enabled = False
         self.stop_event = threading.Event()
         self.worker: threading.Thread | None = None
@@ -56,6 +56,7 @@ class PowerTunerApp:
         self.watchlist_var = tk.StringVar(
             value=startup_request.watchlist or "Teams.exe, Discord.exe, OneDrive.exe"
         )
+        self.watchlist_var.trace_add("write", self._on_watchlist_changed)
         self.scheme_var = tk.StringVar(value="Scheme: unknown")
         self.mode_var = tk.StringVar(value="Mode: idle")
         self.power_source_var = tk.StringVar(value="Power source: unknown")
@@ -314,15 +315,16 @@ class PowerTunerApp:
             return
         self.efficiency_enabled = True
         self.efficiency_watchlist = watchlist
-        self.efficiency_handled_pids.clear()
+        self._reconcile_efficiency_assignments(watchlist)
         self.efficiency_var.set("Efficiency rules: " + ", ".join(sorted(self.efficiency_watchlist)))
         self.log("Auto efficiency mode enabled for: " + ", ".join(sorted(self.efficiency_watchlist)))
         self._start_worker()
+        self._apply_efficiency_rules()
 
     def disable_efficiency_watchlist(self) -> None:
+        self._restore_managed_efficiency_processes()
         self.efficiency_enabled = False
         self.efficiency_watchlist.clear()
-        self.efficiency_handled_pids.clear()
         if self.current_tier is None:
             self.stop_event.set()
         self.efficiency_var.set("Efficiency rules: off")
@@ -389,25 +391,63 @@ class PowerTunerApp:
             self.ui_queue.put(("log", f"Could not scan processes for efficiency mode: {exc}"))
             return
 
+        self._reconcile_efficiency_assignments(self.efficiency_watchlist, processes)
         matching = [
             (pid, name)
             for pid, name in processes
             if name.lower() in self.efficiency_watchlist
         ]
-        self.efficiency_handled_pids.intersection_update({pid for pid, _ in matching})
         if not matching:
             return
 
         for pid, name in matching:
-            if pid in self.efficiency_handled_pids:
+            normalized_name = name.lower()
+            if pid in self.efficiency_handled_processes:
                 continue
             try:
                 self.backend.enable_efficiency_mode(pid)
             except PowerCommandError as exc:
                 self.ui_queue.put(("log", f"Could not set efficiency mode for {name} ({pid}): {exc}"))
                 continue
-            self.efficiency_handled_pids.add(pid)
+            self.efficiency_handled_processes[pid] = normalized_name
             self.ui_queue.put(("log", f"Enabled efficiency mode for {name} ({pid})."))
+
+    def _reconcile_efficiency_assignments(
+        self,
+        watchlist: set[str],
+        processes: list[tuple[int, str]] | None = None,
+    ) -> None:
+        if not self.efficiency_handled_processes:
+            return
+
+        if processes is None:
+            try:
+                processes = self.backend.list_processes()
+            except PowerCommandError as exc:
+                self.ui_queue.put(("log", f"Could not scan processes for efficiency mode cleanup: {exc}"))
+                return
+
+        current_processes = {pid: name.lower() for pid, name in processes}
+        for pid, expected_name in list(self.efficiency_handled_processes.items()):
+            current_name = current_processes.get(pid)
+            if current_name != expected_name:
+                self.efficiency_handled_processes.pop(pid, None)
+                continue
+
+            if current_name in watchlist:
+                continue
+
+            try:
+                self.backend.disable_efficiency_mode(pid)
+            except PowerCommandError as exc:
+                self.ui_queue.put(("log", f"Could not restore normal mode for {current_name} ({pid}): {exc}"))
+            else:
+                self.ui_queue.put(("log", f"Restored normal mode for {current_name} ({pid})."))
+            finally:
+                self.efficiency_handled_processes.pop(pid, None)
+
+    def _restore_managed_efficiency_processes(self) -> None:
+        self._reconcile_efficiency_assignments(set())
 
     def _refresh_scheme(self) -> None:
         try:
@@ -530,9 +570,23 @@ class PowerTunerApp:
             self.log(f"Could not open debug log file: {exc}")
 
     def quit_app(self) -> None:
+        self._restore_managed_efficiency_processes()
         self.stop_event.set()
         self.tray_icon.stop()
         self.root.destroy()
+
+    def _on_watchlist_changed(self, *_args: object) -> None:
+        if not self.efficiency_enabled:
+            return
+
+        self.efficiency_watchlist = self._parse_watchlist()
+        self._reconcile_efficiency_assignments(self.efficiency_watchlist)
+        self.efficiency_var.set(
+            "Efficiency rules: " + ", ".join(sorted(self.efficiency_watchlist))
+            if self.efficiency_watchlist
+            else "Efficiency rules: off"
+        )
+        self._apply_efficiency_rules()
 
     def _parse_watchlist(self) -> set[str]:
         return {

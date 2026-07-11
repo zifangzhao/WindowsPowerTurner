@@ -43,6 +43,7 @@ public sealed class WindowsPowerService
     private const uint ProcessSetInformation = 0x0200;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint IdlePriorityClass = 0x00000040;
+    private const uint NormalPriorityClass = 0x00000020;
     private const uint ProcessPowerThrottlingCurrentVersion = 1;
     private const uint ProcessPowerThrottlingExecutionSpeed = 0x1;
     private const int ProcessPowerThrottlingClass = 4;
@@ -201,7 +202,8 @@ public sealed class WindowsPowerService
         TimeSpan? remainingTime = null;
         if (isCharging)
         {
-            remainingTime = TryGetLenovoChargeCompletionTime();
+            remainingTime = TryReadSystemChargeCompletionTime();
+            remainingTime ??= TryGetLenovoChargeCompletionTime();
         }
         else if (status.BatteryLifeTime is > 0 and < BatteryLifeTimeUnknown)
         {
@@ -327,6 +329,36 @@ public sealed class WindowsPowerService
                 (uint)Marshal.SizeOf<ProcessPowerThrottlingState>()))
         {
             throw CreateWin32Error($"Could not enable efficiency mode for PID {pid}");
+        }
+    }
+
+    public void DisableEfficiencyMode(int pid)
+    {
+        using var handle = OpenProcess(ProcessSetInformation | ProcessQueryLimitedInformation, false, (uint)pid);
+        if (handle.IsInvalid)
+        {
+            throw CreateWin32Error($"Could not open PID {pid}");
+        }
+
+        if (!SetPriorityClass(handle, NormalPriorityClass))
+        {
+            throw CreateWin32Error($"Could not restore priority for PID {pid}");
+        }
+
+        var state = new ProcessPowerThrottlingState
+        {
+            Version = ProcessPowerThrottlingCurrentVersion,
+            ControlMask = ProcessPowerThrottlingExecutionSpeed,
+            StateMask = 0,
+        };
+
+        if (!SetProcessInformation(
+                handle,
+                ProcessPowerThrottlingClass,
+                ref state,
+                (uint)Marshal.SizeOf<ProcessPowerThrottlingState>()))
+        {
+            throw CreateWin32Error($"Could not disable efficiency mode for PID {pid}");
         }
     }
 
@@ -609,6 +641,34 @@ public sealed class WindowsPowerService
         {
             return null;
         }
+    }
+
+    private static TimeSpan? TryReadSystemChargeCompletionTime()
+    {
+        if (!TryReadSystemBatteryState(out var batteryState) || !batteryState.BatteryPresent || !batteryState.Charging)
+        {
+            return null;
+        }
+
+        if (batteryState.MaxCapacity == 0 || batteryState.RemainingCapacity >= batteryState.MaxCapacity)
+        {
+            return null;
+        }
+
+        var rate = Math.Abs((double)batteryState.Rate);
+        if (rate <= 0)
+        {
+            return null;
+        }
+
+        var remainingCapacity = batteryState.MaxCapacity - batteryState.RemainingCapacity;
+        var hoursToFull = remainingCapacity / rate;
+        if (double.IsNaN(hoursToFull) || double.IsInfinity(hoursToFull) || hoursToFull <= 0)
+        {
+            return null;
+        }
+
+        return TimeSpan.FromHours(hoursToFull);
     }
 
     private static string BuildBatterySummary(bool hasBattery, bool? onAcPower, bool isCharging, int? percentage, TimeSpan? remainingTime)

@@ -56,7 +56,7 @@ public partial class MainWindow : Window
     private bool _isHiddenToTray;
     private bool _allowClose;
     private bool _hotkeysRegistered;
-    private readonly HashSet<int> _handledEfficiencyPids = [];
+    private readonly Dictionary<int, string> _handledEfficiencyProcesses = [];
 
     public MainWindow(
         StartupRequest startupRequest,
@@ -546,17 +546,18 @@ public partial class MainWindow : Window
 
         _settings.EfficiencyEnabled = true;
         _settings.Watchlist = NormalizeWatchlistForStorage(WatchlistBox.Text);
-        _handledEfficiencyPids.Clear();
+        ReconcileEfficiencyAssignments(watchlist);
         SaveSettings();
         RefreshEfficiencyState();
         _logger.Info($"Auto efficiency mode enabled for: {string.Join(", ", watchlist.OrderBy(item => item))}.");
         UpdateAutomationTimer();
+        ApplyEfficiencyRules();
     }
 
     private void DisableEfficiencyInternal()
     {
+        RestoreManagedEfficiencyProcesses();
         _settings.EfficiencyEnabled = false;
-        _handledEfficiencyPids.Clear();
         SaveSettings();
         RefreshEfficiencyState();
         _logger.Info("Auto efficiency mode disabled.");
@@ -578,7 +579,8 @@ public partial class MainWindow : Window
 
         foreach (var (pid, name) in _powerService.ListProcesses())
         {
-            if (!watchlist.Contains(name.ToLowerInvariant()) || _handledEfficiencyPids.Contains(pid))
+            var normalizedName = name.ToLowerInvariant();
+            if (!watchlist.Contains(normalizedName) || _handledEfficiencyProcesses.ContainsKey(pid))
             {
                 continue;
             }
@@ -586,7 +588,7 @@ public partial class MainWindow : Window
             try
             {
                 _powerService.EnableEfficiencyMode(pid);
-                _handledEfficiencyPids.Add(pid);
+                _handledEfficiencyProcesses[pid] = normalizedName;
                 _logger.Info($"Enabled efficiency mode for {name} ({pid}).");
             }
             catch (Exception ex)
@@ -595,6 +597,57 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    private void ReconcileEfficiencyAssignments(IReadOnlySet<string> watchlist)
+    {
+        if (_handledEfficiencyProcesses.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<int, string> currentProcesses;
+        try
+        {
+            currentProcesses = _powerService.ListProcesses()
+                .ToDictionary(item => item.Pid, item => item.Name.ToLowerInvariant());
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Could not scan processes for efficiency mode cleanup: {ex.Message}");
+            return;
+        }
+
+        foreach (var (pid, expectedName) in _handledEfficiencyProcesses.ToArray())
+        {
+            if (!currentProcesses.TryGetValue(pid, out var currentName) ||
+                !string.Equals(currentName, expectedName, StringComparison.OrdinalIgnoreCase))
+            {
+                _handledEfficiencyProcesses.Remove(pid);
+                continue;
+            }
+
+            if (watchlist.Contains(currentName))
+            {
+                continue;
+            }
+
+            try
+            {
+                _powerService.DisableEfficiencyMode(pid);
+                _logger.Info($"Restored normal mode for {currentName} ({pid}).");
+            }
+            catch (Exception ex)
+            {
+                _logger.Info($"Could not restore normal mode for {currentName} ({pid}): {ex.Message}");
+            }
+            finally
+            {
+                _handledEfficiencyProcesses.Remove(pid);
+            }
+        }
+    }
+
+    private void RestoreManagedEfficiencyProcesses() => ReconcileEfficiencyAssignments(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
     private void ApplyPowerSourceProfile(bool force = false)
     {
@@ -841,10 +894,10 @@ public partial class MainWindow : Window
 
     private void StopAutomation()
     {
+        RestoreManagedEfficiencyProcesses();
         _settings.AutoSourceEnabled = false;
         _settings.EfficiencyEnabled = false;
         _currentSourceMode = null;
-        _handledEfficiencyPids.Clear();
         SaveSettings();
         RefreshEfficiencyState();
         RefreshAutoSourceState();
@@ -1123,8 +1176,10 @@ public partial class MainWindow : Window
         SaveSettings();
         if (_settings.EfficiencyEnabled)
         {
-            _handledEfficiencyPids.Clear();
+            var watchlist = ParseWatchlist();
+            ReconcileEfficiencyAssignments(watchlist);
             RefreshEfficiencyState();
+            ApplyEfficiencyRules();
         }
     }
 
@@ -1275,7 +1330,7 @@ public partial class MainWindow : Window
     {
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         var backgroundColor = GetModeAccentColor(tierKey);
-        using var textBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var textBrush = new SolidBrush(Color.Black);
         using var backgroundBrush = new SolidBrush(backgroundColor);
         using var badgePath = CreateFullIconBackground();
 
@@ -1320,10 +1375,9 @@ public partial class MainWindow : Window
             LineAlignment = StringAlignment.Near,
             FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
         };
-
         var wholeSize = graphics.MeasureString(wholeText, font, PointF.Empty, format);
         var tenthSize = graphics.MeasureString(tenthText, font, PointF.Empty, format);
-        const float dotWidth = 1.15f;
+        const float dotWidth = 1.35f;
         const float gap = 0.25f;
         var totalWidth = wholeSize.Width + dotWidth + tenthSize.Width + (gap * 2);
         var startX = Math.Max(-0.2f, (16.0f - totalWidth) / 2.0f);
@@ -1332,7 +1386,7 @@ public partial class MainWindow : Window
 
         graphics.DrawString(wholeText, font, textBrush, new PointF(startX, baselineY), format);
         var dotX = startX + wholeSize.Width + gap;
-        using var dotBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var dotBrush = new SolidBrush(Color.Black);
         graphics.FillEllipse(dotBrush, dotX, dotCenterY, dotWidth, dotWidth);
         graphics.DrawString(tenthText, font, textBrush, new PointF(dotX + dotWidth + gap, baselineY), format);
     }
@@ -1362,7 +1416,7 @@ public partial class MainWindow : Window
         System.Drawing.Font smallFont)
     {
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var textBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var textBrush = new SolidBrush(Color.Black);
         using var backgroundBrush = new SolidBrush(backgroundColor);
         using var badgePath = CreateFullIconBackground();
         using var format = new StringFormat
@@ -1384,7 +1438,7 @@ public partial class MainWindow : Window
     private static void DrawBoltBadgeIcon(Graphics graphics, Color backgroundColor, bool quietFanEnabled)
     {
         using var backgroundBrush = new SolidBrush(backgroundColor);
-        using var boltBrush = new SolidBrush(Color.FromArgb(18, 18, 18));
+        using var boltBrush = new SolidBrush(Color.Black);
         using var badgePath = CreateFullIconBackground();
         graphics.FillPath(backgroundBrush, badgePath);
         ApplyQuietTexture(graphics, badgePath, quietFanEnabled);

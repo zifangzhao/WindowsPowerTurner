@@ -35,6 +35,7 @@ GUID_PATTERN = re.compile(r"([0-9a-fA-F-]{36})")
 PROCESS_SET_INFORMATION = 0x0200
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 IDLE_PRIORITY_CLASS = 0x00000040
+NORMAL_PRIORITY_CLASS = 0x00000020
 PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1
 PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1
 PROCESS_POWER_THROTTLING_CLASS = 4
@@ -510,6 +511,37 @@ class WindowsPowerBackend:
             ):
                 raise PowerCommandError(
                     f"Could not enable efficiency mode for PID {pid}. "
+                    f"Windows error {ctypes.get_last_error()}."
+                )
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def disable_efficiency_mode(self, pid: int) -> None:
+        self.ensure_supported()
+        access = PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION
+        handle = kernel32.OpenProcess(access, False, pid)
+        if not handle:
+            raise PowerCommandError(f"Could not open PID {pid}. Windows error {ctypes.get_last_error()}.")
+
+        try:
+            if not kernel32.SetPriorityClass(handle, NORMAL_PRIORITY_CLASS):
+                raise PowerCommandError(
+                    f"Could not restore priority for PID {pid}. Windows error {ctypes.get_last_error()}."
+                )
+
+            state = PROCESS_POWER_THROTTLING_STATE(
+                Version=PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                ControlMask=PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                StateMask=0,
+            )
+            if not kernel32.SetProcessInformation(
+                handle,
+                PROCESS_POWER_THROTTLING_CLASS,
+                ctypes.byref(state),
+                ctypes.sizeof(state),
+            ):
+                raise PowerCommandError(
+                    f"Could not disable efficiency mode for PID {pid}. "
                     f"Windows error {ctypes.get_last_error()}."
                 )
         finally:

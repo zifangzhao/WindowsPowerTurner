@@ -28,7 +28,7 @@ This publishes a framework-dependent `win-x64` build to `artifacts\powertuner-pu
 
 ## GitHub Pages Manual
 
-A static manual site is available under `docs/`. If you enable GitHub Pages for the repository and publish from the `docs/` folder, the site can serve as the project manual.
+A static manual site is available under `docs/`. The repository includes `.github/workflows/pages.yml` to deploy that folder with GitHub Pages on pushes to `main`. In the repository's GitHub Pages settings, set **Source** to **GitHub Actions** so the workflow can publish the manual.
 
 ## Behavior
 
