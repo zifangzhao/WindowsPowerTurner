@@ -1277,13 +1277,14 @@ public partial class MainWindow : Window
         graphics.Clear(Color.Transparent);
 
         var accentColor = GetModeAccentColor(tierKey);
-        using var textFont = new System.Drawing.Font("Segoe UI Semilight", 6.1f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
-        using var compactTextFont = new System.Drawing.Font("Segoe UI Semilight", 8.2f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
-        using var smallTextFont = new System.Drawing.Font("Segoe UI Semilight", 5.3f, System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
+        using var textFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 6.7f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var compactTextFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 8.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var twoDigitTextFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 8.0f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var smallTextFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 6.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
 
         if (estimate.RemainingTime is not null)
         {
-            DrawRemainingTimeIcon(graphics, estimate, tierKey, quietFanEnabled, compactTextFont, smallTextFont);
+            DrawRemainingTimeIcon(graphics, estimate, tierKey, quietFanEnabled, compactTextFont, twoDigitTextFont);
             var handleWithText = bitmap.GetHicon();
             try
             {
@@ -1305,7 +1306,7 @@ public partial class MainWindow : Window
             var fallbackText = estimate.Percentage is int percentage
                 ? Math.Clamp(percentage, 0, 99).ToString(CultureInfo.InvariantCulture)
                 : "DC";
-            DrawBadgeTextIcon(graphics, accentColor, quietFanEnabled, fallbackText, textFont, smallTextFont);
+            DrawBadgeTextIcon(graphics, accentColor, quietFanEnabled, fallbackText, textFont, twoDigitTextFont, smallTextFont);
         }
 
         var handle = bitmap.GetHicon();
@@ -1326,17 +1327,17 @@ public partial class MainWindow : Window
         string? tierKey,
         bool quietFanEnabled,
         System.Drawing.Font compactTextFont,
-        System.Drawing.Font smallTextFont)
+        System.Drawing.Font twoDigitTextFont)
     {
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         var backgroundColor = GetModeAccentColor(tierKey);
-        using var textBrush = new SolidBrush(Color.Black);
+        using var textBrush = new SolidBrush(Color.White);
         using var backgroundBrush = new SolidBrush(backgroundColor);
         using var badgePath = CreateFullIconBackground();
 
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietTexture(graphics, badgePath, quietFanEnabled);
-        DrawCompactHourText(graphics, estimate.RemainingTime.GetValueOrDefault().TotalHours, textBrush, compactTextFont, smallTextFont);
+        ApplyQuietAccent(graphics, quietFanEnabled);
+        DrawCompactHourText(graphics, estimate.RemainingTime.GetValueOrDefault().TotalHours, textBrush, compactTextFont, twoDigitTextFont);
     }
 
     private static void DrawCompactHourText(
@@ -1344,7 +1345,7 @@ public partial class MainWindow : Window
         double totalHours,
         Brush textBrush,
         System.Drawing.Font compactTextFont,
-        System.Drawing.Font smallTextFont)
+        System.Drawing.Font twoDigitTextFont)
     {
         var clampedHours = Math.Clamp(Math.Round(totalHours, 1), 0.0, 99.9);
         if (clampedHours >= 10.0)
@@ -1352,7 +1353,7 @@ public partial class MainWindow : Window
             DrawCenteredText(
                 graphics,
                 Math.Clamp((int)Math.Round(clampedHours), 10, 99).ToString(CultureInfo.InvariantCulture),
-                smallTextFont,
+                twoDigitTextFont,
                 textBrush,
                 new RectangleF(-0.1f, -0.25f, 16.2f, 16.2f));
             return;
@@ -1368,7 +1369,7 @@ public partial class MainWindow : Window
 
         var wholeText = wholeHours.ToString(CultureInfo.InvariantCulture);
         var tenthText = tenthHours.ToString(CultureInfo.InvariantCulture);
-        var font = wholeText.Length == 1 ? compactTextFont : smallTextFont;
+        var font = wholeText.Length == 1 ? compactTextFont : twoDigitTextFont;
         using var format = new StringFormat(StringFormat.GenericTypographic)
         {
             Alignment = StringAlignment.Near,
@@ -1377,17 +1378,16 @@ public partial class MainWindow : Window
         };
         var wholeSize = graphics.MeasureString(wholeText, font, PointF.Empty, format);
         var tenthSize = graphics.MeasureString(tenthText, font, PointF.Empty, format);
-        const float dotWidth = 1.35f;
+        const float dotWidth = 2.35f;
         const float gap = 0.25f;
         var totalWidth = wholeSize.Width + dotWidth + tenthSize.Width + (gap * 2);
         var startX = Math.Max(-0.2f, (16.0f - totalWidth) / 2.0f);
-        var baselineY = wholeText.Length == 1 ? -1.05f : 0.05f;
-        var dotCenterY = wholeText.Length == 1 ? 10.7f : 10.1f;
+        var baselineY = wholeText.Length == 1 ? 0.0f : 1.1f;
+        var dotCenterY = wholeText.Length == 1 ? 11.75f : 11.15f;
 
         graphics.DrawString(wholeText, font, textBrush, new PointF(startX, baselineY), format);
         var dotX = startX + wholeSize.Width + gap;
-        using var dotBrush = new SolidBrush(Color.Black);
-        graphics.FillEllipse(dotBrush, dotX, dotCenterY, dotWidth, dotWidth);
+        graphics.FillEllipse(textBrush, dotX, dotCenterY, dotWidth, dotWidth);
         graphics.DrawString(tenthText, font, textBrush, new PointF(dotX + dotWidth + gap, baselineY), format);
     }
 
@@ -1413,10 +1413,11 @@ public partial class MainWindow : Window
         bool quietFanEnabled,
         string text,
         System.Drawing.Font largeFont,
+        System.Drawing.Font twoDigitTextFont,
         System.Drawing.Font smallFont)
     {
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var textBrush = new SolidBrush(Color.Black);
+        using var textBrush = new SolidBrush(Color.White);
         using var backgroundBrush = new SolidBrush(backgroundColor);
         using var badgePath = CreateFullIconBackground();
         using var format = new StringFormat
@@ -1425,23 +1426,27 @@ public partial class MainWindow : Window
             LineAlignment = StringAlignment.Center,
             FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap,
         };
-        var font = text.Length == 1 ? largeFont : smallFont;
+        var font = text.Length == 1
+            ? largeFont
+            : text.Length == 2 && text.All(char.IsDigit)
+                ? twoDigitTextFont
+                : smallFont;
         var layout = text.Length == 1
             ? new RectangleF(-0.2f, -0.35f, 16.4f, 16.4f)
             : new RectangleF(-0.1f, -0.25f, 16.2f, 16.2f);
 
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietTexture(graphics, badgePath, quietFanEnabled);
+        ApplyQuietAccent(graphics, quietFanEnabled);
         graphics.DrawString(text, font, textBrush, layout, format);
     }
 
     private static void DrawBoltBadgeIcon(Graphics graphics, Color backgroundColor, bool quietFanEnabled)
     {
         using var backgroundBrush = new SolidBrush(backgroundColor);
-        using var boltBrush = new SolidBrush(Color.Black);
+        using var boltBrush = new SolidBrush(Color.White);
         using var badgePath = CreateFullIconBackground();
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietTexture(graphics, badgePath, quietFanEnabled);
+        ApplyQuietAccent(graphics, quietFanEnabled);
 
         PointF[] bolt =
         [
@@ -1455,15 +1460,18 @@ public partial class MainWindow : Window
         graphics.FillPolygon(boltBrush, bolt);
     }
 
-    private static void ApplyQuietTexture(Graphics graphics, GraphicsPath badgePath, bool quietFanEnabled)
+    private static void ApplyQuietAccent(Graphics graphics, bool quietFanEnabled)
     {
         if (!quietFanEnabled)
         {
             return;
         }
 
-        using var hatchBrush = new HatchBrush(HatchStyle.ForwardDiagonal, Color.FromArgb(85, 0, 0, 0), Color.Transparent);
-        graphics.FillPath(hatchBrush, badgePath);
+        // Keep the middle clear for the compact value while making quiet mode visible at a glance.
+        using var trimBrush = new SolidBrush(Color.FromArgb(255, 255, 209, 82));
+        const float trimHeight = 1.35f;
+        graphics.FillRectangle(trimBrush, 0.0f, 0.0f, 16.0f, trimHeight);
+        graphics.FillRectangle(trimBrush, 0.0f, 16.0f - trimHeight, 16.0f, trimHeight);
     }
 
     private static GraphicsPath CreateFullIconBackground()
