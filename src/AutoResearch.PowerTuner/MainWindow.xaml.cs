@@ -115,6 +115,7 @@ public partial class MainWindow : Window
         _logger.Info("WPF power tuner started.");
         _logger.Info($"Settings path: {_settingsService.SettingsPath}");
         _logger.Info($"Log path: {_logger.LogPath}");
+        MigrateLegacyStartupRegistration();
         ApplyStartupRequest();
         UpdateAutomationTimer();
         UpdatePowerSourceLabel();
@@ -1125,6 +1126,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private void MigrateLegacyStartupRegistration()
+    {
+        try
+        {
+            var executablePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(executablePath) && _startupService.MigrateLegacyRegistryEntry(executablePath))
+            {
+                _logger.Info("Migrated the legacy startup registry entry to a Windows logon task.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Startup registration migration failed: {ex.Message}");
+        }
+    }
+
     private void SetAutoSleepEnabled(bool enabled)
     {
         try
@@ -1277,10 +1294,10 @@ public partial class MainWindow : Window
         graphics.Clear(Color.Transparent);
 
         var accentColor = GetModeAccentColor(tierKey);
-        using var textFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 6.7f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-        using var compactTextFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 8.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-        using var twoDigitTextFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 8.0f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-        using var smallTextFont = new System.Drawing.Font("Bahnschrift SemiBold Condensed", 6.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var textFont = new System.Drawing.Font("Tahoma", 6.1f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var compactTextFont = new System.Drawing.Font("Tahoma", 6.8f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var twoDigitTextFont = new System.Drawing.Font("Tahoma", 7.0f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var smallTextFont = new System.Drawing.Font("Tahoma", 5.3f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
 
         if (estimate.RemainingTime is not null)
         {
@@ -1336,7 +1353,7 @@ public partial class MainWindow : Window
         using var badgePath = CreateFullIconBackground();
 
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietAccent(graphics, quietFanEnabled);
+        ApplyQuietSnowflake(graphics, quietFanEnabled);
         DrawCompactHourText(graphics, estimate.RemainingTime.GetValueOrDefault().TotalHours, textBrush, compactTextFont, twoDigitTextFont);
     }
 
@@ -1355,7 +1372,7 @@ public partial class MainWindow : Window
                 Math.Clamp((int)Math.Round(clampedHours), 10, 99).ToString(CultureInfo.InvariantCulture),
                 twoDigitTextFont,
                 textBrush,
-                new RectangleF(-0.1f, -0.25f, 16.2f, 16.2f));
+                new RectangleF(0.15f, 0.75f, 16.2f, 16.2f));
             return;
         }
 
@@ -1381,14 +1398,15 @@ public partial class MainWindow : Window
         const float dotWidth = 2.35f;
         const float gap = 0.25f;
         var totalWidth = wholeSize.Width + dotWidth + tenthSize.Width + (gap * 2);
-        var startX = Math.Max(-0.2f, (16.0f - totalWidth) / 2.0f);
-        var baselineY = wholeText.Length == 1 ? 0.0f : 1.1f;
-        var dotCenterY = wholeText.Length == 1 ? 11.75f : 11.15f;
+        var startX = Math.Max(-0.2f, (16.0f - totalWidth) / 2.0f) + 0.25f;
+        var baselineY = wholeText.Length == 1 ? 2.0f : 3.1f;
+        var dotTopY = wholeText.Length == 1 ? 11.75f : 11.15f;
 
-        graphics.DrawString(wholeText, font, textBrush, new PointF(startX, baselineY), format);
-        var dotX = startX + wholeSize.Width + gap;
-        graphics.FillEllipse(textBrush, dotX, dotCenterY, dotWidth, dotWidth);
-        graphics.DrawString(tenthText, font, textBrush, new PointF(dotX + dotWidth + gap, baselineY), format);
+        graphics.DrawString(wholeText, font, textBrush, new PointF(startX + 1.0f, baselineY), format);
+        var dotX = startX + wholeSize.Width + gap - 1.0f;
+        var tenthX = dotX + dotWidth + gap;
+        graphics.FillEllipse(textBrush, dotX, dotTopY, dotWidth, dotWidth);
+        graphics.DrawString(tenthText, font, textBrush, new PointF(tenthX, baselineY), format);
     }
 
     private static void DrawCenteredText(
@@ -1432,11 +1450,11 @@ public partial class MainWindow : Window
                 ? twoDigitTextFont
                 : smallFont;
         var layout = text.Length == 1
-            ? new RectangleF(-0.2f, -0.35f, 16.4f, 16.4f)
-            : new RectangleF(-0.1f, -0.25f, 16.2f, 16.2f);
+            ? new RectangleF(0.05f, 0.65f, 16.4f, 16.4f)
+            : new RectangleF(0.15f, 0.75f, 16.2f, 16.2f);
 
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietAccent(graphics, quietFanEnabled);
+        ApplyQuietSnowflake(graphics, quietFanEnabled);
         graphics.DrawString(text, font, textBrush, layout, format);
     }
 
@@ -1446,7 +1464,7 @@ public partial class MainWindow : Window
         using var boltBrush = new SolidBrush(Color.White);
         using var badgePath = CreateFullIconBackground();
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietAccent(graphics, quietFanEnabled);
+        ApplyQuietSnowflake(graphics, quietFanEnabled);
 
         PointF[] bolt =
         [
@@ -1460,18 +1478,47 @@ public partial class MainWindow : Window
         graphics.FillPolygon(boltBrush, bolt);
     }
 
-    private static void ApplyQuietAccent(Graphics graphics, bool quietFanEnabled)
+    private static void ApplyQuietSnowflake(Graphics graphics, bool quietFanEnabled)
     {
         if (!quietFanEnabled)
         {
             return;
         }
 
-        // Keep the middle clear for the compact value while making quiet mode visible at a glance.
-        using var trimBrush = new SolidBrush(Color.FromArgb(255, 255, 209, 82));
-        const float trimHeight = 1.35f;
-        graphics.FillRectangle(trimBrush, 0.0f, 0.0f, 16.0f, trimHeight);
-        graphics.FillRectangle(trimBrush, 0.0f, 16.0f - trimHeight, 16.0f, trimHeight);
+        // Six detached crystal blades keep the quiet/fan-off state recognizable behind the compact value.
+        using var snowflakeFill = new SolidBrush(Color.FromArgb(105, 67, 230, 238));
+        using var snowflakePen = new Pen(Color.FromArgb(145, 7, 92, 125), 1.0f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+        };
+        for (var arm = 0; arm < 6; arm++)
+        {
+            var shard = CreateQuietCrystalShard((-MathF.PI / 2.0f) + (arm * MathF.PI / 3.0f));
+            graphics.FillPolygon(snowflakeFill, shard);
+            graphics.DrawPolygon(snowflakePen, shard);
+        }
+    }
+
+    private static PointF[] CreateQuietCrystalShard(float angle)
+    {
+        const float center = 8.0f;
+        const float innerRadius = 2.45f;
+        const float outerRadius = 7.0f;
+        const float innerHalfWidth = 0.8f;
+        const float outerHalfWidth = 1.75f;
+        var directionX = MathF.Cos(angle);
+        var directionY = MathF.Sin(angle);
+        var perpendicularX = -directionY;
+        var perpendicularY = directionX;
+
+        return
+        [
+            new(center + (directionX * innerRadius) - (perpendicularX * innerHalfWidth), center + (directionY * innerRadius) - (perpendicularY * innerHalfWidth)),
+            new(center + (directionX * outerRadius) - (perpendicularX * outerHalfWidth), center + (directionY * outerRadius) - (perpendicularY * outerHalfWidth)),
+            new(center + (directionX * outerRadius) + (perpendicularX * outerHalfWidth), center + (directionY * outerRadius) + (perpendicularY * outerHalfWidth)),
+            new(center + (directionX * innerRadius) + (perpendicularX * innerHalfWidth), center + (directionY * innerRadius) + (perpendicularY * innerHalfWidth)),
+        ];
     }
 
     private static GraphicsPath CreateFullIconBackground()

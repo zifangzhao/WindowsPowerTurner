@@ -6,8 +6,7 @@ Unicode true
 !define COMPANY_NAME "Windows Power Turner"
 !define INSTALL_REG_KEY "Software\WindowsPowerTurner"
 !define UNINSTALL_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WindowsPowerTurner"
-!define RUN_REG_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
-!define RUN_ENTRY_NAME "WindowsPowerTurner"
+!define STARTUP_TASK_NAME "\WindowsPowerTurner Startup"
 !define PUBLISH_DIR "..\artifacts\powertuner-publish"
 !define OUTPUT_EXE "..\artifacts\WindowsPowerTurner.Setup.exe"
 
@@ -45,7 +44,11 @@ Section "Install"
   WriteRegDWORD HKLM "${UNINSTALL_REG_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_REG_KEY}" "NoRepair" 1
 
-  WriteRegStr HKCU "${RUN_REG_KEY}" "${RUN_ENTRY_NAME}" '"$INSTDIR\${APP_EXE}" --startup-minimized'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Create /TN "${STARTUP_TASK_NAME}" /TR "\$\"$INSTDIR\${APP_EXE}\$\" --startup-minimized" /SC ONLOGON /RL HIGHEST /DELAY 0000:10 /F'
+  Pop $0
+  StrCmp $0 "0" startup_task_created
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Windows Power Turner was installed, but Windows startup could not be enabled. Open the app after installation and choose Enable Startup to retry."
+startup_task_created:
 
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
@@ -64,7 +67,8 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\${APP_NAME}"
   RMDir /r "$INSTDIR"
 
-  DeleteRegValue HKCU "${RUN_REG_KEY}" "${RUN_ENTRY_NAME}"
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "${STARTUP_TASK_NAME}" /F'
+  Pop $0
   DeleteRegKey HKLM "${UNINSTALL_REG_KEY}"
   DeleteRegKey HKLM "${INSTALL_REG_KEY}"
 SectionEnd
