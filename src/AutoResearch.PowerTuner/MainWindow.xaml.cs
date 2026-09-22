@@ -1296,7 +1296,7 @@ public partial class MainWindow : Window
         var accentColor = GetModeAccentColor(tierKey);
         using var textFont = new System.Drawing.Font("Tahoma", 6.1f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
         using var compactTextFont = new System.Drawing.Font("Tahoma", 6.8f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-        using var twoDigitTextFont = new System.Drawing.Font("Tahoma", 7.0f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var twoDigitTextFont = new System.Drawing.Font("Tahoma", 6.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
         using var smallTextFont = new System.Drawing.Font("Tahoma", 5.3f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
 
         if (estimate.RemainingTime is not null)
@@ -1348,12 +1348,13 @@ public partial class MainWindow : Window
     {
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         var backgroundColor = GetModeAccentColor(tierKey);
-        using var textBrush = new SolidBrush(Color.White);
+        var textBackgroundColor = quietFanEnabled ? GetQuietFanPatternColor() : backgroundColor;
+        using var textBrush = new SolidBrush(GetContrastingForegroundColor(textBackgroundColor));
         using var backgroundBrush = new SolidBrush(backgroundColor);
         using var badgePath = CreateFullIconBackground();
 
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietSnowflake(graphics, quietFanEnabled);
+        ApplyQuietFanPattern(graphics, quietFanEnabled);
         DrawCompactHourText(graphics, estimate.RemainingTime.GetValueOrDefault().TotalHours, textBrush, compactTextFont, twoDigitTextFont);
     }
 
@@ -1367,12 +1368,11 @@ public partial class MainWindow : Window
         var clampedHours = Math.Clamp(Math.Round(totalHours, 1), 0.0, 99.9);
         if (clampedHours >= 10.0)
         {
-            DrawCenteredText(
+            DrawTwoDigitText(
                 graphics,
                 Math.Clamp((int)Math.Round(clampedHours), 10, 99).ToString(CultureInfo.InvariantCulture),
                 twoDigitTextFont,
-                textBrush,
-                new RectangleF(0.15f, 0.75f, 16.2f, 16.2f));
+                textBrush);
             return;
         }
 
@@ -1409,6 +1409,23 @@ public partial class MainWindow : Window
         graphics.DrawString(tenthText, font, textBrush, new PointF(tenthX, baselineY), format);
     }
 
+    private static void DrawTwoDigitText(
+        Graphics graphics,
+        string text,
+        System.Drawing.Font font,
+        Brush textBrush)
+    {
+        using var format = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Near,
+            FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
+        };
+        var size = graphics.MeasureString(text, font, PointF.Empty, format);
+        var x = Math.Max(0.25f, (16.0f - size.Width) / 2.0f);
+        graphics.DrawString(text, font, textBrush, new PointF(x, 2.0f), format);
+    }
+
     private static void DrawCenteredText(
         Graphics graphics,
         string text,
@@ -1435,7 +1452,8 @@ public partial class MainWindow : Window
         System.Drawing.Font smallFont)
     {
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var textBrush = new SolidBrush(Color.White);
+        var textBackgroundColor = quietFanEnabled ? GetQuietFanPatternColor() : backgroundColor;
+        using var textBrush = new SolidBrush(GetContrastingForegroundColor(textBackgroundColor));
         using var backgroundBrush = new SolidBrush(backgroundColor);
         using var badgePath = CreateFullIconBackground();
         using var format = new StringFormat
@@ -1454,17 +1472,18 @@ public partial class MainWindow : Window
             : new RectangleF(0.15f, 0.75f, 16.2f, 16.2f);
 
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietSnowflake(graphics, quietFanEnabled);
+        ApplyQuietFanPattern(graphics, quietFanEnabled);
         graphics.DrawString(text, font, textBrush, layout, format);
     }
 
     private static void DrawBoltBadgeIcon(Graphics graphics, Color backgroundColor, bool quietFanEnabled)
     {
         using var backgroundBrush = new SolidBrush(backgroundColor);
-        using var boltBrush = new SolidBrush(Color.White);
+        var boltBackgroundColor = quietFanEnabled ? GetQuietFanPatternColor() : backgroundColor;
+        using var boltBrush = new SolidBrush(GetContrastingForegroundColor(boltBackgroundColor));
         using var badgePath = CreateFullIconBackground();
         graphics.FillPath(backgroundBrush, badgePath);
-        ApplyQuietSnowflake(graphics, quietFanEnabled);
+        ApplyQuietFanPattern(graphics, quietFanEnabled);
 
         PointF[] bolt =
         [
@@ -1478,47 +1497,53 @@ public partial class MainWindow : Window
         graphics.FillPolygon(boltBrush, bolt);
     }
 
-    private static void ApplyQuietSnowflake(Graphics graphics, bool quietFanEnabled)
+    private static void ApplyQuietFanPattern(Graphics graphics, bool quietFanEnabled)
     {
         if (!quietFanEnabled)
         {
             return;
         }
 
-        // Six detached crystal blades keep the quiet/fan-off state recognizable behind the compact value.
-        using var snowflakeFill = new SolidBrush(Color.FromArgb(105, 67, 230, 238));
-        using var snowflakePen = new Pen(Color.FromArgb(145, 7, 92, 125), 1.0f)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-        };
-        for (var arm = 0; arm < 6; arm++)
-        {
-            var shard = CreateQuietCrystalShard((-MathF.PI / 2.0f) + (arm * MathF.PI / 3.0f));
-            graphics.FillPolygon(snowflakeFill, shard);
-            graphics.DrawPolygon(snowflakePen, shard);
-        }
+        // The hexagon distinguishes Quiet Fan mode while keeping the numeric value in the foreground.
+        using var hexagonFill = new SolidBrush(GetQuietFanPatternColor());
+        var hexagon = CreateQuietHexagon();
+        graphics.FillPolygon(hexagonFill, hexagon);
     }
 
-    private static PointF[] CreateQuietCrystalShard(float angle)
+    private static PointF[] CreateQuietHexagon()
     {
         const float center = 8.0f;
-        const float innerRadius = 2.45f;
-        const float outerRadius = 7.0f;
-        const float innerHalfWidth = 0.8f;
-        const float outerHalfWidth = 1.75f;
-        var directionX = MathF.Cos(angle);
-        var directionY = MathF.Sin(angle);
-        var perpendicularX = -directionY;
-        var perpendicularY = directionX;
+        const float radius = 7.0f;
+        var points = new PointF[6];
+        for (var vertex = 0; vertex < points.Length; vertex++)
+        {
+            var angle = (-MathF.PI / 2.0f) + (vertex * MathF.PI / 3.0f);
+            points[vertex] = new PointF(
+                center + (MathF.Cos(angle) * radius),
+                center + (MathF.Sin(angle) * radius));
+        }
 
-        return
-        [
-            new(center + (directionX * innerRadius) - (perpendicularX * innerHalfWidth), center + (directionY * innerRadius) - (perpendicularY * innerHalfWidth)),
-            new(center + (directionX * outerRadius) - (perpendicularX * outerHalfWidth), center + (directionY * outerRadius) - (perpendicularY * outerHalfWidth)),
-            new(center + (directionX * outerRadius) + (perpendicularX * outerHalfWidth), center + (directionY * outerRadius) + (perpendicularY * outerHalfWidth)),
-            new(center + (directionX * innerRadius) + (perpendicularX * innerHalfWidth), center + (directionY * innerRadius) + (perpendicularY * innerHalfWidth)),
-        ];
+        return points;
+    }
+
+    private static Color GetQuietFanPatternColor() => Color.FromArgb(255, 86, 69, 166);
+
+    private static Color GetContrastingForegroundColor(Color backgroundColor)
+    {
+        var relativeLuminance = ((0.2126f * LinearizeColorChannel(backgroundColor.R))
+            + (0.7152f * LinearizeColorChannel(backgroundColor.G))
+            + (0.0722f * LinearizeColorChannel(backgroundColor.B)));
+        var whiteContrast = 1.05f / (relativeLuminance + 0.05f);
+        var blackContrast = (relativeLuminance + 0.05f) / 0.05f;
+        return whiteContrast >= blackContrast ? Color.White : Color.Black;
+    }
+
+    private static float LinearizeColorChannel(byte channel)
+    {
+        var normalized = channel / 255.0f;
+        return normalized <= 0.04045f
+            ? normalized / 12.92f
+            : MathF.Pow((normalized + 0.055f) / 1.055f, 2.4f);
     }
 
     private static GraphicsPath CreateFullIconBackground()
