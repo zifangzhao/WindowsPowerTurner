@@ -95,27 +95,23 @@
               <ul>
                 <li>Battery: 1h 24m to full</li>
                 <li>Tooltip: 23.4W in</li>
-                <li>Mode: Balanced 100%</li>
+                <li>Mode: Balanced</li>
               </ul>
             </div>
             <div class="status-panel-card profile-card">
               <h2>Balanced</h2>
               <dl>
                 <div>
-                  <dt>CPU Window</dt>
-                  <dd>5-100%</dd>
+                  <dt>CPU Policy</dt>
+                  <dd>Calibrated</dd>
                 </div>
                 <div>
-                  <dt>EPP</dt>
-                  <dd>100</dd>
-                </div>
-                <div>
-                  <dt>Boost</dt>
-                  <dd>3</dd>
+                  <dt>Profile</dt>
+                  <dd>Everyday</dd>
                 </div>
                 <div>
                   <dt>Fan Bias</dt>
-                  <dd>Quiet</dd>
+                  <dd>Normal</dd>
                 </div>
               </dl>
             </div>
@@ -150,10 +146,8 @@
               </div>
             </div>
             <ul>
-              <li><strong>CPU window</strong><span>5-100%</span></li>
-              <li><strong>EPP</strong><span>0</span></li>
-              <li><strong>Boost</strong><span>4</span></li>
-              <li><strong>Use when</strong><span>Plugged in, performance critical</span></li>
+              <li><strong>CPU policy</strong><span>Fixed P-core turbo with E-core limits</span></li>
+              <li><strong>Use when</strong><span>Plugged in, latency-sensitive work</span></li>
             </ul>
           </article>
           <article class="profile-note mid">
@@ -167,9 +161,7 @@
               </div>
             </div>
             <ul>
-              <li><strong>CPU window</strong><span>5-100%</span></li>
-              <li><strong>EPP</strong><span>100</span></li>
-              <li><strong>Boost</strong><span>3</span></li>
+              <li><strong>CPU policy</strong><span>Lower clock ceiling and efficiency preference</span></li>
               <li><strong>Use when</strong><span>General work, meetings, mixed load</span></li>
             </ul>
           </article>
@@ -184,9 +176,7 @@
               </div>
             </div>
             <ul>
-              <li><strong>CPU window</strong><span>0-35%</span></li>
-              <li><strong>EPP</strong><span>100</span></li>
-              <li><strong>Boost</strong><span>0</span></li>
+              <li><strong>CPU policy</strong><span>Lower processor state, boost disabled</span></li>
               <li><strong>Use when</strong><span>Battery-first, low-noise priority</span></li>
             </ul>
           </article>
@@ -206,8 +196,8 @@
           <li>
             <strong>Quiet Fan</strong>
             <p>
-              Requests the Windows saver overlay so Lenovo can bias the fan
-              toward quieter behavior without changing the selected power tier.
+              Applies a lower-power CPU preset and requests the Windows efficiency overlay.
+              Turning it off restores the selected tier. Power Saving stays at its lower limit.
             </p>
           </li>
           <li>

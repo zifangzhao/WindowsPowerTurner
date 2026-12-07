@@ -4,12 +4,7 @@ namespace AutoResearch.PowerTuner.Models;
 
 public sealed class AppSettings
 {
-    public Dictionary<string, double> TierTargets { get; set; } = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["high"] = 28.0,
-        ["mid"] = 18.0,
-        ["low"] = 10.0,
-    };
+    public string? LastTierKey { get; set; }
 
     public string Watchlist { get; set; } = "Teams.exe, Discord.exe, OneDrive.exe";
 
@@ -31,14 +26,6 @@ public sealed class AppSettings
 
     public void Normalize()
     {
-        foreach (var key in PowerProfileCatalog.DefaultTiers.Keys)
-        {
-            if (!TierTargets.ContainsKey(key))
-            {
-                TierTargets[key] = PowerProfileCatalog.DefaultTiers[key].TargetWatts;
-            }
-        }
-
         if (!PowerProfileCatalog.DefaultTiers.ContainsKey(AcTierKey))
         {
             AcTierKey = "high";

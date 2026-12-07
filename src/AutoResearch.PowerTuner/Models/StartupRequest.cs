@@ -1,10 +1,7 @@
-using System.Globalization;
-
 namespace AutoResearch.PowerTuner.Models;
 
 public sealed record StartupRequest(
     string? TierKey = null,
-    double? TierTargetWatts = null,
     bool EnableEfficiency = false,
     string? Watchlist = null,
     bool QuietFan = false,
@@ -16,7 +13,6 @@ public sealed record StartupRequest(
     public static StartupRequest Parse(IReadOnlyList<string> args)
     {
         string? tierKey = null;
-        double? tierTargetWatts = null;
         var enableEfficiency = false;
         string? watchlist = null;
         var quietFan = false;
@@ -31,10 +27,6 @@ public sealed record StartupRequest(
             {
                 case "--startup-tier" when i + 1 < args.Count:
                     tierKey = args[++i];
-                    break;
-                case "--startup-tier-watts" when i + 1 < args.Count &&
-                                                double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out var watts):
-                    tierTargetWatts = watts;
                     break;
                 case "--startup-enable-efficiency":
                     enableEfficiency = true;
@@ -62,7 +54,6 @@ public sealed record StartupRequest(
 
         return new StartupRequest(
             tierKey,
-            tierTargetWatts,
             enableEfficiency,
             watchlist,
             quietFan,
@@ -80,12 +71,6 @@ public sealed record StartupRequest(
         {
             args.Add("--startup-tier");
             args.Add(TierKey);
-        }
-
-        if (TierTargetWatts is not null)
-        {
-            args.Add("--startup-tier-watts");
-            args.Add(TierTargetWatts.Value.ToString("0.##", CultureInfo.InvariantCulture));
         }
 
         if (EnableEfficiency)

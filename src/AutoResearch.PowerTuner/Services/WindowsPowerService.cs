@@ -13,32 +13,43 @@ namespace AutoResearch.PowerTuner.Services;
 
 public sealed class WindowsPowerService
 {
-    private const string ManagedSchemeName = "Windows Power Turner";
+    internal const string ManagedSchemeName = "Windows Power Turner Calibrated";
+    private const string PreviousManagedSchemeName = "Windows Power Turner";
     private const string LegacyManagedSchemeName = "AutoResearch Power Tuner";
     private const string BalancedSchemeGuid = "381b4222-f694-41f0-9685-ff5bb260df2e";
-    private const string SubProcessor = "54533251-82be-4824-96c1-47b60b740d00";
-    private const string SubWireless = "19cbb8fa-5279-450e-9fac-8a3d5fedd0c1";
-    private const string SubInternetExplorer = "02f815b5-a5cf-4c84-bf20-649d1f75d3d8";
-    private const string SubGraphics = "44f3beca-a7c0-460e-9df2-bb8b99e0cba6";
-    private const string SubPciExpress = "501a4d13-42af-4429-9fd1-a8218c268e20";
-    private const string SubMultimedia = "9596fb26-9850-41fd-ac3e-f7c3c00afd4b";
-    private const string ProcThrottleMin = "893dee8e-2bef-41e0-89c6-b55d0929964c";
-    private const string ProcThrottleMax = "bc5038f7-23e0-4960-96da-33abaf5935ec";
-    private const string SystemCoolingPolicy = "94d3a615-a899-4ac5-ae2b-e4d8f634367f";
-    private const string PerfEpp = "36687f9e-e3a5-4dbf-b1dc-15eb381c6863";
-    private const string PerfBoostMode = "be337238-0d82-4146-a960-4f3749d470c7";
-    private const string ShortSchedPolicy = "SHORTSCHEDPOLICY";
-    private const string SchedPolicy = "SCHEDPOLICY";
-    private const string HeteroPolicy = "HETEROPOLICY";
-    private const string CpMinCores = "CPMINCORES";
-    private const string IdleDisable = "IDLEDISABLE";
-    private const string ShortThreadArchClassLowerThreshold = "SHORTTHREADARCHCLASSLOWERTHRESHOLD";
-    private const string ShortThreadArchClassUpperThreshold = "SHORTTHREADARCHCLASSUPPERTHRESHOLD";
-    private const string LongThreadArchClassLowerThreshold = "LONGTHREADARCHCLASSLOWERTHRESHOLD";
-    private const string LongThreadArchClassUpperThreshold = "LONGTHREADARCHCLASSUPPERTHRESHOLD";
     private const string SubSleep = "238c9fa8-0aad-41ed-83f4-97be242c8f20";
     private const string StandbyIdle = "29f6c1db-86da-48c5-9fdb-f2b67b1f44da";
-    private const char SettingPathSeparator = '|';
+    private static readonly Guid ProcessorSettings = new("54533251-82be-4824-96c1-47b60b740d00");
+    private static readonly Guid SystemCoolingPolicy = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
+    private static readonly Guid ProcessorBoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
+    private static readonly Guid CoreParkingMax = new("ea062031-0e34-4ff1-9b6d-eb1059334028");
+    private static readonly Guid CoreParkingMaxClass1 = new("ea062031-0e34-4ff1-9b6d-eb1059334029");
+    private static readonly Guid ShortSchedulingPolicy = new("bae08b81-2d5e-4688-ad6a-13243356654b");
+    private static readonly Guid LongSchedulingPolicy = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
+    private static readonly Guid[] ProcessorMinState =
+    [
+        new("893dee8e-2bef-41e0-89c6-b55d0929964c"),
+        new("893dee8e-2bef-41e0-89c6-b55d0929964d"),
+        new("893dee8e-2bef-41e0-89c6-b55d0929964e"),
+    ];
+    private static readonly Guid[] ProcessorMaxState =
+    [
+        new("bc5038f7-23e0-4960-96da-33abaf5935ec"),
+        new("bc5038f7-23e0-4960-96da-33abaf5935ed"),
+        new("bc5038f7-23e0-4960-96da-33abaf5935ee"),
+    ];
+    private static readonly Guid[] ProcessorMaxFrequency =
+    [
+        new("75b0ae3f-bce0-45a7-8c89-c9611c25e100"),
+        new("75b0ae3f-bce0-45a7-8c89-c9611c25e101"),
+        new("75b0ae3f-bce0-45a7-8c89-c9611c25e102"),
+    ];
+    private static readonly Guid[] ProcessorEnergyPreference =
+    [
+        new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863"),
+        new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864"),
+        new("36687f9e-e3a5-4dbf-b1dc-15eb381c6865"),
+    ];
 
     private const uint ProcessSetInformation = 0x0200;
     private const uint ProcessQueryLimitedInformation = 0x1000;
@@ -53,9 +64,20 @@ public sealed class WindowsPowerService
     private const byte BatteryPercentageUnknown = 255;
     private const uint BatteryLifeTimeUnknown = uint.MaxValue;
     private const int LenovoBatterySlot = 1;
+    private const string TabletWacomDevice = @"ACPI\WACF2200\4&1537A7DD&0";
+    private const string TabletSensorDevice = @"PCI\VEN_8086&DEV_7E45&SUBSYS_232A17AA&REV_20\3&11583659&1&90";
+    private const int SmConvertibleSlateMode = 0x2003;
+    private const uint PresentDeviceInterfaces = 0;
+    private const uint ConfigManagerBufferSmall = 0x1A;
+    private const uint GenericWrite = 0x40000000;
+    private const uint OpenExisting = 3;
+    private const uint DeviceStarted = 0x00000008;
+    private const uint DeviceHasProblem = 0x00000400;
+    private const uint DeviceProblemDisabled = 22;
     private const string LenovoPowerRpcClientTypeName = "ThinkPowerClient.RpcClient";
     private const string LenovoPowerRpcClientFileName = "Lenovo.Vantage.PowerRpcClient.dll";
     private const string LenovoPowerRpcRoot = @"C:\ProgramData\Lenovo\Vantage\Addins\MultimediaAddin";
+    private static readonly Guid LaptopSlateIndicatorInterface = new("317fc439-3f77-41c8-b09e-08ad63272aa3");
     private static readonly Guid PowerModeBestEfficiency = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
     private static readonly Guid PowerModeBalanced = Guid.Empty;
     private static readonly Guid PowerModeBestPerformance = new("ded574b5-45a0-4f42-8737-46345c09c238");
@@ -90,78 +112,54 @@ public sealed class WindowsPowerService
         return scheme ?? throw new InvalidOperationException("Could not determine the active power scheme.");
     }
 
-    public PowerSchemeInfo ApplyTier(PowerTier tier, int cpuMaxPercent, bool quietFanEnabled = false)
+    public PowerSchemeInfo ApplyTier(PowerTier tier)
     {
         var scheme = EnsureManagedScheme();
-
-        SetValue(scheme.Guid, "ac", ProcThrottleMin, tier.MinCpuPercent);
-        SetValue(scheme.Guid, "dc", ProcThrottleMin, tier.MinCpuPercent);
-        SetValue(scheme.Guid, "ac", ProcThrottleMax, cpuMaxPercent);
-        SetValue(scheme.Guid, "dc", ProcThrottleMax, cpuMaxPercent);
-        SetValue(scheme.Guid, "ac", PerfEpp, tier.Epp);
-        SetValue(scheme.Guid, "dc", PerfEpp, tier.Epp);
-        SetValue(scheme.Guid, "ac", PerfBoostMode, tier.BoostMode);
-        SetValue(scheme.Guid, "dc", PerfBoostMode, tier.BoostMode);
-        SetValue(scheme.Guid, "ac", SystemCoolingPolicy, tier.CoolingPolicy);
-        SetValue(scheme.Guid, "dc", SystemCoolingPolicy, tier.CoolingPolicy);
-        if (tier.HeteroPolicy is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", HeteroPolicy, tier.HeteroPolicy.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", HeteroPolicy, tier.HeteroPolicy.Value);
-        }
-        TrySetOptionalValue(scheme.Guid, "ac", ShortSchedPolicy, tier.ShortSchedPolicy);
-        TrySetOptionalValue(scheme.Guid, "dc", ShortSchedPolicy, tier.ShortSchedPolicy);
-        TrySetOptionalValue(scheme.Guid, "ac", SchedPolicy, tier.LongSchedPolicy);
-        TrySetOptionalValue(scheme.Guid, "dc", SchedPolicy, tier.LongSchedPolicy);
-
-        if (tier.MinCoresPercent is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", CpMinCores, tier.MinCoresPercent.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", CpMinCores, tier.MinCoresPercent.Value);
-        }
-
-        if (tier.IdleDisable is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", IdleDisable, tier.IdleDisable.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", IdleDisable, tier.IdleDisable.Value);
-        }
-
-        if (tier.ShortThreadArchClassLowerThreshold is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", ShortThreadArchClassLowerThreshold, tier.ShortThreadArchClassLowerThreshold.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", ShortThreadArchClassLowerThreshold, tier.ShortThreadArchClassLowerThreshold.Value);
-        }
-
-        if (tier.ShortThreadArchClassUpperThreshold is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", ShortThreadArchClassUpperThreshold, tier.ShortThreadArchClassUpperThreshold.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", ShortThreadArchClassUpperThreshold, tier.ShortThreadArchClassUpperThreshold.Value);
-        }
-
-        if (tier.LongThreadArchClassLowerThreshold is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", LongThreadArchClassLowerThreshold, tier.LongThreadArchClassLowerThreshold.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", LongThreadArchClassLowerThreshold, tier.LongThreadArchClassLowerThreshold.Value);
-        }
-
-        if (tier.LongThreadArchClassUpperThreshold is not null)
-        {
-            TrySetOptionalValue(scheme.Guid, "ac", LongThreadArchClassUpperThreshold, tier.LongThreadArchClassUpperThreshold.Value);
-            TrySetOptionalValue(scheme.Guid, "dc", LongThreadArchClassUpperThreshold, tier.LongThreadArchClassUpperThreshold.Value);
-        }
-
-        if (tier.AdditionalProcessorSettings is not null)
-        {
-            foreach (var (settingAlias, value) in tier.AdditionalProcessorSettings)
-            {
-                TrySetOptionalValue(scheme.Guid, "ac", settingAlias, value);
-                TrySetOptionalValue(scheme.Guid, "dc", settingAlias, value);
-            }
-        }
-
-        ActivateScheme(scheme.Guid);
-        TrySetUserConfiguredPowerMode(tier, quietFanEnabled);
+        WriteTierSettings(scheme.Guid, tier);
+        CheckPowerResult(PowerSetActiveScheme(IntPtr.Zero, Guid.Parse(scheme.Guid)));
+        TrySetUserConfiguredPowerMode(tier.Overlay);
         return scheme with { Active = true };
+    }
+
+    internal void WriteTierSettings(string guid, PowerTier tier)
+    {
+        var scheme = Guid.Parse(guid);
+        for (var i = 0; i < ProcessorMinState.Length; i++)
+        {
+            // Older systems may not expose the extra processor efficiency classes.
+            var optional = i != 0;
+            var turbo = i == 1 && tier.AllowPerformanceCoreTurbo;
+            WriteProcessorValue(scheme, ProcessorMinState[i], 5, optional);
+            WriteProcessorValue(scheme, ProcessorMaxState[i], turbo ? 100 : tier.MaxCpuPercent, optional);
+            WriteProcessorValue(scheme, ProcessorMaxFrequency[i], turbo ? 0 : tier.MaxFrequencyMhz, optional);
+            WriteProcessorValue(scheme, ProcessorEnergyPreference[i], tier.Epp, optional);
+        }
+
+        WriteProcessorValue(scheme, ProcessorBoostMode, tier.BoostMode);
+        WriteProcessorValue(scheme, SystemCoolingPolicy, tier.Overlay == PowerOverlay.Efficiency ? 0 : 1);
+        WriteProcessorValue(scheme, CoreParkingMax, tier.MaxCoresPercent);
+        WriteProcessorValue(scheme, CoreParkingMaxClass1, tier.MaxCoresPercent, optional: true);
+        WriteProcessorValue(scheme, ShortSchedulingPolicy, tier.ShortSchedPolicy, optional: true);
+        WriteProcessorValue(scheme, LongSchedulingPolicy, tier.LongSchedPolicy, optional: true);
+    }
+
+    private static void WriteProcessorValue(Guid scheme, Guid setting, int value, bool optional = false)
+    {
+        var acResult = PowerWriteACValueIndex(IntPtr.Zero, scheme, ProcessorSettings, setting, (uint)value);
+        var dcResult = PowerWriteDCValueIndex(IntPtr.Zero, scheme, ProcessorSettings, setting, (uint)value);
+        if (!optional)
+        {
+            CheckPowerResult(acResult);
+            CheckPowerResult(dcResult);
+        }
+    }
+
+    private static void CheckPowerResult(uint result)
+    {
+        if (result != 0)
+        {
+            throw new Win32Exception((int)result);
+        }
     }
 
     public bool? IsOnAcPower()
@@ -294,6 +292,176 @@ public sealed class WindowsPowerService
         });
     }
 
+    public (bool Available, bool? Enabled) GetTabletModeState()
+    {
+        var wacom = GetDeviceState(TabletWacomDevice);
+        if (!wacom.Present)
+        {
+            return (false, null);
+        }
+
+        var sensor = GetDeviceState(TabletSensorDevice);
+        bool? enabled = wacom.Started && sensor.Started ? true
+            : wacom.Disabled && !sensor.Present ? false
+            : null;
+        return (true, enabled);
+    }
+
+    public static bool? IsWindowsInTabletPosture() => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+        ? GetSystemMetrics(SmConvertibleSlateMode) == 0
+        : null;
+
+    public string? SetTabletMode(bool enabled)
+    {
+        if (!IsAdministrator())
+        {
+            throw new InvalidOperationException("Tablet mode changes require administrator privileges.");
+        }
+
+        var (available, _) = GetTabletModeState();
+        if (!available)
+        {
+            throw new InvalidOperationException("The configured tablet-mode hardware was not found.");
+        }
+
+        var pnpUtil = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+        if (enabled)
+        {
+            if (!GetDeviceState(TabletWacomDevice).Started)
+            {
+                RunCommand(pnpUtil, "/enable-device", TabletWacomDevice);
+            }
+
+            // Rescan first when the sensor was removed by the disable action.
+            if (!GetDeviceState(TabletSensorDevice).Present)
+            {
+                RunCommand(pnpUtil, "/scan-devices");
+            }
+
+            if (!GetDeviceState(TabletSensorDevice).Started)
+            {
+                RunCommand(pnpUtil, "/enable-device", TabletSensorDevice);
+            }
+        }
+        else
+        {
+            if (!GetDeviceState(TabletWacomDevice).Disabled)
+            {
+                RunCommand(pnpUtil, "/disable-device", TabletWacomDevice);
+            }
+
+            if (GetDeviceState(TabletSensorDevice).Present)
+            {
+                RunCommand(pnpUtil, "/remove-device", TabletSensorDevice);
+            }
+        }
+
+        if (GetTabletModeState().Enabled != enabled)
+        {
+            throw new InvalidOperationException("Windows reported an incomplete tablet-mode change. Check the device status before retrying.");
+        }
+
+        return enabled ? null : TryExitWindowsTabletPosture();
+    }
+
+    private static string? TryExitWindowsTabletPosture()
+    {
+        if (IsWindowsInTabletPosture() != true)
+        {
+            return null;
+        }
+
+        try
+        {
+            var path = GetLaptopSlateIndicatorPath();
+            using var indicator = CreateFileW(path, GenericWrite, 0, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            if (indicator.IsInvalid)
+            {
+                throw CreateWin32Error("Could not open the Windows laptop/slate indicator");
+            }
+
+            if (IsWindowsInTabletPosture() != true)
+            {
+                return null;
+            }
+
+            // Exactly one byte requests a toggle. The byte value does not select the posture.
+            byte toggle = 0;
+            if (!WriteFile(indicator, ref toggle, 1, out var written, IntPtr.Zero))
+            {
+                throw CreateWin32Error("Could not toggle the Windows laptop/slate indicator");
+            }
+
+            if (written != 1)
+            {
+                return "The Windows laptop/slate indicator did not accept the toggle.";
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+
+        // The shell can receive the posture change after the write completes.
+        for (var attempt = 0; attempt < 10 && IsWindowsInTabletPosture() == true; attempt++)
+        {
+            Thread.Sleep(100);
+        }
+
+        return IsWindowsInTabletPosture() == true ? "Windows still reports tablet posture." : null;
+    }
+
+    private static string GetLaptopSlateIndicatorPath()
+    {
+        var interfaceClass = LaptopSlateIndicatorInterface;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var result = CM_Get_Device_Interface_List_SizeW(out var length, ref interfaceClass, null, PresentDeviceInterfaces);
+            if (result != 0)
+            {
+                throw new InvalidOperationException($"Could not query Windows laptop/slate indicators (ConfigMgr 0x{result:X}).");
+            }
+
+            var buffer = new char[length];
+            result = CM_Get_Device_Interface_ListW(ref interfaceClass, null, buffer, length, PresentDeviceInterfaces);
+            if (result == ConfigManagerBufferSmall)
+            {
+                continue;
+            }
+
+            if (result != 0)
+            {
+                throw new InvalidOperationException($"Could not list Windows laptop/slate indicators (ConfigMgr 0x{result:X}).");
+            }
+
+            var paths = new string(buffer).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            return paths.Length switch
+            {
+                0 => throw new InvalidOperationException("No Windows laptop/slate indicator was found."),
+                1 => paths[0],
+                _ => throw new InvalidOperationException("More than one Windows laptop/slate indicator was found."),
+            };
+        }
+
+        throw new InvalidOperationException("The Windows laptop/slate indicator list changed. Try again.");
+    }
+
+    private static (bool Present, bool Started, bool Disabled) GetDeviceState(string instanceId)
+    {
+        if (CM_Locate_DevNodeW(out var device, instanceId, 0) != 0)
+        {
+            return (false, false, false);
+        }
+
+        if (CM_Get_DevNode_Status(out var status, out var problem, device, 0) != 0)
+        {
+            return (true, false, false);
+        }
+
+        return (true, (status & DeviceStarted) != 0,
+            (status & DeviceHasProblem) != 0 && problem == DeviceProblemDisabled);
+    }
+
     public IReadOnlyList<(int Pid, string Name)> ListProcesses()
     {
         return Process.GetProcesses()
@@ -399,13 +567,7 @@ public sealed class WindowsPowerService
             return existing;
         }
 
-        var legacy = schemes.FirstOrDefault(item => item.Name.Equals(LegacyManagedSchemeName, StringComparison.OrdinalIgnoreCase));
-        if (legacy is not null)
-        {
-            RunCommand("powercfg", "/changename", legacy.Guid, ManagedSchemeName);
-            return new PowerSchemeInfo(legacy.Guid, ManagedSchemeName, legacy.Active);
-        }
-
+        // Start from Windows defaults so older presets cannot leave hidden CPU settings behind.
         var output = RunCommand("powercfg", "/duplicatescheme", BalancedSchemeGuid);
         var match = GuidPattern.Match(output);
         if (!match.Success)
@@ -414,20 +576,26 @@ public sealed class WindowsPowerService
         }
 
         var guid = match.Groups[1].Value;
+        var previous = schemes.FirstOrDefault(item => item.Active &&
+            (item.Name.Equals(PreviousManagedSchemeName, StringComparison.OrdinalIgnoreCase) ||
+             item.Name.Equals(LegacyManagedSchemeName, StringComparison.OrdinalIgnoreCase)));
+        if (previous is not null)
+        {
+            var (ac, dc) = GetSleepTimeoutMinutes(previous.Guid);
+            if (ac is int acValue) SetValue(guid, "ac", SubSleep, StandbyIdle, acValue);
+            if (dc is int dcValue) SetValue(guid, "dc", SubSleep, StandbyIdle, dcValue);
+        }
+
         RunCommand("powercfg", "/changename", guid, ManagedSchemeName);
         return new PowerSchemeInfo(guid, ManagedSchemeName, false);
     }
 
-    private void ActivateScheme(string guid) => RunCommand("powercfg", "/setactive", guid);
-
-    private static void TrySetUserConfiguredPowerMode(PowerTier tier, bool quietFanEnabled)
+    private static void TrySetUserConfiguredPowerMode(PowerOverlay overlay)
     {
-        var desiredMode = quietFanEnabled
-            ? PowerModeBestEfficiency
-            : tier.Key.ToLowerInvariant() switch
+        var desiredMode = overlay switch
         {
-            "high" => PowerModeBestPerformance,
-            "low" => PowerModeBestEfficiency,
+            PowerOverlay.Performance => PowerModeBestPerformance,
+            PowerOverlay.Efficiency => PowerModeBestEfficiency,
             _ => PowerModeBalanced,
         };
 
@@ -444,9 +612,6 @@ public sealed class WindowsPowerService
         }
     }
 
-    private void SetValue(string schemeGuid, string mode, string settingGuid, int value) =>
-        SetValue(schemeGuid, mode, SubProcessor, settingGuid, value);
-
     private void SetValue(string schemeGuid, string mode, string subgroupGuid, string settingGuid, int value)
     {
         if (mode.Equals("ac", StringComparison.OrdinalIgnoreCase))
@@ -456,29 +621,6 @@ public sealed class WindowsPowerService
         }
 
         RunCommand("powercfg", "/setdcvalueindex", schemeGuid, subgroupGuid, settingGuid, value.ToString(CultureInfo.InvariantCulture));
-    }
-
-    private void TrySetOptionalValue(string schemeGuid, string mode, string settingGuid, int value)
-    {
-        try
-        {
-            var (subgroupGuid, resolvedSettingGuid) = ResolveSettingPath(settingGuid);
-            SetValue(schemeGuid, mode, subgroupGuid, resolvedSettingGuid, value);
-        }
-        catch
-        {
-        }
-    }
-
-    private static (string SubgroupGuid, string SettingGuid) ResolveSettingPath(string settingGuid)
-    {
-        var separatorIndex = settingGuid.IndexOf(SettingPathSeparator);
-        if (separatorIndex <= 0 || separatorIndex >= settingGuid.Length - 1)
-        {
-            return (SubProcessor, settingGuid);
-        }
-
-        return (settingGuid[..separatorIndex], settingGuid[(separatorIndex + 1)..]);
     }
 
     private static string RunCommand(string fileName, params string[] arguments)
@@ -824,6 +966,29 @@ public sealed class WindowsPowerService
         public uint DefaultAlert2;
     }
 
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint CM_Locate_DevNodeW(out uint device, string instanceId, uint flags);
+
+    [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+    private static extern uint CM_Get_DevNode_Status(out uint status, out uint problem, uint device, uint flags);
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint CM_Get_Device_Interface_List_SizeW(out uint length, ref Guid interfaceClass, string? deviceId, uint flags);
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint CM_Get_Device_Interface_ListW(ref Guid interfaceClass, string? deviceId, [Out] char[] buffer, uint length, uint flags);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string fileName, uint access, uint shareMode, IntPtr securityAttributes,
+        uint creationDisposition, uint flags, IntPtr templateFile);
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WriteFile(SafeFileHandle file, ref byte buffer, uint length, out uint written, IntPtr overlapped);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemPowerStatus(out SystemPowerStatus systemPowerStatus);
@@ -842,6 +1007,15 @@ public sealed class WindowsPowerService
         int processInformationClass,
         ref ProcessPowerThrottlingState processInformation,
         uint processInformationSize);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerWriteACValueIndex(IntPtr root, in Guid scheme, in Guid subgroup, in Guid setting, uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerWriteDCValueIndex(IntPtr root, in Guid scheme, in Guid subgroup, in Guid setting, uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerSetActiveScheme(IntPtr root, in Guid scheme);
 
     [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerSetUserConfiguredACPowerMode(ref Guid powerModeGuid);

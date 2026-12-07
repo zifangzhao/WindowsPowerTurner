@@ -4,12 +4,13 @@
         Title="Windows Power Turner"
         Height="760"
         Width="1120"
-        MinHeight="680"
-        MinWidth="980">
+        MinHeight="560"
+        MinWidth="800">
   <Grid>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
       <Grid Margin="24">
         <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
@@ -19,9 +20,9 @@
 
         <Border Grid.Row="0"
                 Background="#23404D"
-                CornerRadius="26"
-                Padding="26"
-                Margin="0,0,0,18">
+                CornerRadius="18"
+                Padding="20,14"
+                Margin="0,0,0,12">
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />
@@ -35,50 +36,42 @@
               <TextBlock Margin="0,8,0,0"
                          Foreground="#EAF3F5"
                          FontSize="14"
-                         Text="A native WPF rewrite focused on fixed-profile power control, core biasing, quiet thermal behavior, and automatic efficiency rules. Telemetry stays off by design to keep the app responsive." />
+                         Text="Power profiles, battery care, and laptop controls" />
             </StackPanel>
-            <StackPanel Grid.Column="1"
-                        VerticalAlignment="Center">
-              <Button x:Name="RefreshSchemeButton"
-                      Content="Refresh Scheme"
-                      Width="150"
-                      Click="RefreshSchemeButton_OnClick" />
-              <Button x:Name="MinimizeToTrayButton"
-                      Content="Minimize To Tray"
-                      Width="150"
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Content="Refresh Status"
+                      Click="RefreshStatusButton_OnClick" />
+              <Button Content="Minimize to Tray"
+                      Style="{StaticResource SecondaryButtonStyle}"
                       Click="MinimizeToTrayButton_OnClick" />
             </StackPanel>
           </Grid>
         </Border>
 
-        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}">
+        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
           <UniformGrid Columns="2">
             <StackPanel Margin="0,0,12,0">
-              <TextBlock x:Name="PrivilegesText" FontWeight="SemiBold" />
+              <TextBlock x:Name="SchemeText" FontWeight="SemiBold" />
               <TextBlock x:Name="ModeText" Margin="0,6,0,0" />
               <TextBlock x:Name="CpuCapText" Margin="0,6,0,0" />
-              <TextBlock x:Name="PowerSourceText" Margin="0,6,0,0" />
-              <TextBlock x:Name="BatteryEstimateText" Margin="0,6,0,0" />
+              <TextBlock x:Name="PrivilegesText" Margin="0,6,0,0" />
             </StackPanel>
             <StackPanel>
-              <TextBlock x:Name="SchemeText" FontWeight="SemiBold" />
-              <TextBlock Text="Power monitoring: battery watts in tray tooltip when available" Margin="0,6,0,0" />
-              <TextBlock x:Name="EfficiencyText" Margin="0,6,0,0" />
-              <TextBlock Text="Telemetry status: Windows battery API only" Margin="0,6,0,0" />
+              <TextBlock x:Name="BatteryEstimateText" FontWeight="SemiBold" />
+              <TextBlock x:Name="PowerSourceText" Margin="0,6,0,0" />
+              <TextBlock x:Name="BatteryRateText" Margin="0,6,0,0" />
             </StackPanel>
           </UniformGrid>
         </Border>
 
-        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,6">
+        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,-12,0">
           <Border Style="{StaticResource CardBorderStyle}">
             <StackPanel>
               <TextBlock Text="High Performance" FontSize="22" FontWeight="SemiBold" />
               <TextBlock Margin="0,10,0,12"
-                         Text="P-core biased with parking effectively off, efficient-aggressive turbo, and restored performance-oriented system power behavior." />
-              <TextBlock Text="Target watts" FontWeight="SemiBold" />
-              <TextBox x:Name="HighWattsBox" />
-              <TextBlock Text="CPU window 5-100% | EPP 0 | Boost 4" Margin="0,0,0,12" />
-              <Button Content="Apply High Performance" Click="ApplyHighButton_OnClick" />
+                         Text="Allows P-core turbo while limiting the E-cores." />
+              <TextBlock x:Name="HighPolicyText" Margin="0,0,0,12" FontWeight="SemiBold" />
+              <Button Content="Apply High Performance" ToolTip="Ctrl+F1" Click="ApplyHighButton_OnClick" />
             </StackPanel>
           </Border>
 
@@ -86,33 +79,29 @@
             <StackPanel>
               <TextBlock Text="Balanced" FontSize="22" FontWeight="SemiBold" />
               <TextBlock Margin="0,10,0,12"
-                         Text="Efficiency-first 10-15W tuning with immediate parking, efficient-core scheduling, and only power-efficient boost behavior." />
-              <TextBlock Text="Target watts" FontWeight="SemiBold" />
-              <TextBox x:Name="MidWattsBox" />
-              <TextBlock Text="CPU window 5-100% | EPP 100 | Boost 3" Margin="0,0,0,12" />
-              <Button Content="Apply Balanced" Click="ApplyMidButton_OnClick" />
+                         Text="Reduces CPU power for everyday work." />
+              <TextBlock x:Name="MidPolicyText" Margin="0,0,0,12" FontWeight="SemiBold" />
+              <Button Content="Apply Balanced" ToolTip="Ctrl+F2" Click="ApplyMidButton_OnClick" />
             </StackPanel>
           </Border>
 
-          <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+          <Border Style="{StaticResource CardBorderStyle}">
             <StackPanel>
               <TextBlock Text="Power Saving" FontSize="22" FontWeight="SemiBold" />
               <TextBlock Margin="0,10,0,12"
-                         Text="Push Windows hard toward minimum CPU and platform power draw with strict efficient-core scheduling plus non-display saver extras." />
-              <TextBlock Text="Target watts" FontWeight="SemiBold" />
-              <TextBox x:Name="LowWattsBox" />
-              <TextBlock Text="CPU window 0-35% | EPP 100 | Boost 0" Margin="0,0,0,12" />
-              <Button Content="Apply Power Saving" Click="ApplyLowButton_OnClick" />
+                         Text="Limits CPU power for light tasks and battery use." />
+              <TextBlock x:Name="LowPolicyText" Margin="0,0,0,12" FontWeight="SemiBold" />
+              <Button Content="Apply Power Saving" ToolTip="Ctrl+F3" Click="ApplyLowButton_OnClick" />
             </StackPanel>
           </Border>
         </UniformGrid>
 
-        <UniformGrid Grid.Row="3" Columns="3" Margin="0,0,0,12">
+        <UniformGrid Grid.Row="3" Columns="3" Margin="0,0,-12,0">
           <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,12,12">
             <StackPanel>
               <TextBlock Text="Fan Control" FontSize="18" FontWeight="SemiBold" />
               <TextBlock Margin="0,8,0,12"
-                         Text="Quiet fan keeps the selected power plan intact, but requests the Windows saver overlay so Lenovo can bias the fan toward passive behavior." />
+                         Text="Quiet Fan limits CPU power and requests quieter cooling. Press Ctrl+F4 to toggle it." />
               <TextBlock x:Name="FanControlText"
                          Margin="0,0,0,12"
                          FontWeight="SemiBold"
@@ -126,6 +115,38 @@
             </StackPanel>
           </Border>
 
+          <Border Style="{StaticResource CardBorderStyle}">
+            <StackPanel>
+              <TextBlock Text="Battery Care" FontSize="18" FontWeight="SemiBold" />
+              <TextBlock x:Name="BatteryCareDetailsText" Margin="0,8,0,12" Text="Checking Lenovo battery care..." />
+              <WrapPanel>
+                <Button x:Name="EnableThresholdButton" Content="Enable 75-80% Limit" IsEnabled="False"
+                        Click="EnableThresholdButton_OnClick" />
+                <Button x:Name="DisableThresholdButton" Content="Disable Limit" IsEnabled="False"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="DisableThresholdButton_OnClick" />
+                <Button Content="Refresh" AutomationProperties.Name="Refresh Battery Care"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="RefreshBatteryCareButton_OnClick" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBorderStyle}">
+            <StackPanel>
+              <TextBlock Text="Tablet Mode" FontSize="18" FontWeight="SemiBold" />
+              <TextBlock Margin="0,8,0,6" Text="Disabling Tablet Mode also requests the laptop layout in Windows 11." />
+              <TextBlock x:Name="TabletModeText" FontWeight="SemiBold" Text="Checking devices..." />
+              <TextBlock x:Name="TabletShortcutsText" Margin="0,4,0,12" />
+              <WrapPanel>
+                <Button x:Name="EnableTabletButton" Content="Enable Tablet Mode" IsEnabled="False"
+                        Click="EnableTabletButton_OnClick" />
+                <Button x:Name="DisableTabletButton" Content="Disable Tablet Mode" IsEnabled="False"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="DisableTabletButton_OnClick" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </UniformGrid>
+
+        <UniformGrid Grid.Row="4" Columns="3" Margin="0,0,-12,0">
           <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,12,12">
             <StackPanel>
               <TextBlock Text="Automatic Profiles" FontSize="18" FontWeight="SemiBold" />
@@ -135,24 +156,22 @@
                          Margin="0,0,0,12"
                          FontWeight="SemiBold"
                          Text="Automatic profiles: off" />
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="AC profile" VerticalAlignment="Center" Margin="0,0,10,10" />
-                <ComboBox x:Name="AcProfileComboBox"
-                          Width="140"
-                          DisplayMemberPath="Label"
-                          SelectedValuePath="Key" />
-                <TextBlock Text="Battery profile" VerticalAlignment="Center" Margin="8,0,10,10" />
-                <ComboBox x:Name="BatteryProfileComboBox"
-                          Width="140"
-                          DisplayMemberPath="Label"
-                          SelectedValuePath="Key" />
-              </StackPanel>
-              <WrapPanel Margin="0,0,0,12">
+              <Label Content="AC profile" Target="{Binding ElementName=AcProfileComboBox}" Padding="0,0,0,4" />
+              <ComboBox x:Name="AcProfileComboBox" DisplayMemberPath="Label" SelectedValuePath="Key" />
+              <Label Content="Battery profile" Target="{Binding ElementName=BatteryProfileComboBox}" Padding="0,0,0,4" />
+              <ComboBox x:Name="BatteryProfileComboBox" DisplayMemberPath="Label" SelectedValuePath="Key" />
+              <WrapPanel>
                 <Button Content="Enable Auto AC/Battery" Click="EnableAutoSourceButton_OnClick" />
                 <Button Content="Disable Auto Switching"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Click="DisableAutoSourceButton_OnClick" />
               </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource CardBorderStyle}">
+            <StackPanel>
+              <TextBlock Text="Startup and Sleep" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12" />
               <TextBlock x:Name="StartupText"
                          Margin="0,0,0,12"
                          FontWeight="SemiBold"
@@ -203,7 +222,7 @@
           </Border>
         </UniformGrid>
 
-        <Border Grid.Row="4" Style="{StaticResource CardBorderStyle}" Margin="0">
+        <Border Grid.Row="5" Style="{StaticResource CardBorderStyle}" Margin="0">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />

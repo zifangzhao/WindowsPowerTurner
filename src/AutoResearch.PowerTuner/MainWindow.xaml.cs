@@ -18,7 +18,10 @@ namespace AutoResearch.PowerTuner;
 public partial class MainWindow : Window
 {
     private const int WmHotKey = 0x0312;
+    private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
+    private const uint ModShift = 0x0004;
+    private const uint ModNoRepeat = 0x4000;
     private const uint VkF1 = 0x70;
     private const uint VkF2 = 0x71;
     private const uint VkF3 = 0x72;
@@ -27,6 +30,10 @@ public partial class MainWindow : Window
     private const int HotkeyBalanced = 2;
     private const int HotkeyPowerSaving = 3;
     private const int HotkeyFanControl = 4;
+    private const int HotkeyEnableTablet = 5;
+    private const int HotkeyDisableTablet = 6;
+    private const string EnableTabletShortcut = "Alt+Shift+1";
+    private const string DisableTabletShortcut = "Alt+Shift+2";
 
     private readonly StartupRequest _startupRequest;
     private readonly SettingsService _settingsService;
@@ -45,17 +52,17 @@ public partial class MainWindow : Window
     private readonly Forms.ToolStripMenuItem _autoEfficiencyTrayItem;
     private readonly Forms.ToolStripMenuItem _startupTrayItem;
     private readonly Forms.ToolStripMenuItem _autoSleepTrayItem;
+    private readonly Forms.ToolStripMenuItem _tabletModeTrayMenu = new("Tablet Mode");
     private Icon? _trayIcon;
+    private BatteryEstimate? _lastBatteryEstimate;
 
     private AppSettings _settings;
-    private PowerTier? _currentTier;
     private string? _currentProfileKey;
-    private double? _currentTargetWatts;
     private string? _currentSourceMode;
-    private int _currentCpuPercent;
     private bool _isHiddenToTray;
     private bool _allowClose;
     private bool _hotkeysRegistered;
+    private bool _tabletModeBusy;
     private readonly Dictionary<int, string> _handledEfficiencyProcesses = [];
 
     public MainWindow(
@@ -120,6 +127,7 @@ public partial class MainWindow : Window
         UpdateAutomationTimer();
         UpdatePowerSourceLabel();
         RefreshBatteryStatus();
+        RefreshTabletModeState();
         _statusTimer.Start();
 
         if (_startupRequest.StartMinimized)
@@ -135,26 +143,9 @@ public partial class MainWindow : Window
 
     private void InitializeUiFromSettings()
     {
-        foreach (var tierKey in PowerProfileCatalog.TierKeys)
-        {
-            if (!_settings.TierTargets.TryGetValue(tierKey, out var watts))
-            {
-                watts = PowerProfileCatalog.DefaultTiers[tierKey].TargetWatts;
-            }
-
-            switch (tierKey)
-            {
-                case "high":
-                    HighWattsBox.Text = watts.ToString("0.#", CultureInfo.InvariantCulture);
-                    break;
-                case "mid":
-                    MidWattsBox.Text = watts.ToString("0.#", CultureInfo.InvariantCulture);
-                    break;
-                case "low":
-                    LowWattsBox.Text = watts.ToString("0.#", CultureInfo.InvariantCulture);
-                    break;
-            }
-        }
+        HighPolicyText.Text = PowerProfileCatalog.DefaultTiers["high"].PolicySummary;
+        MidPolicyText.Text = PowerProfileCatalog.DefaultTiers["mid"].PolicySummary;
+        LowPolicyText.Text = PowerProfileCatalog.DefaultTiers["low"].PolicySummary;
 
         var tiers = PowerProfileCatalog.DefaultTiers.Values.ToList();
         AcProfileComboBox.ItemsSource = tiers;
@@ -163,7 +154,7 @@ public partial class MainWindow : Window
         BatteryProfileComboBox.SelectedValue = _settings.BatteryTierKey;
         WatchlistBox.Text = NormalizeWatchlistForEditor(_settings.Watchlist);
         ModeText.Text = "Mode: idle";
-        CpuCapText.Text = "CPU cap: not applied";
+        CpuCapText.Text = "CPU policy: not applied";
         BatteryEstimateText.Text = "Battery: checking...";
         RefreshFanControlState();
         RefreshEfficiencyState();
@@ -218,12 +209,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(_startupRequest.TierKey) &&
             PowerProfileCatalog.DefaultTiers.TryGetValue(_startupRequest.TierKey, out var baseTier))
         {
-            if (_startupRequest.TierTargetWatts is not null)
-            {
-                SetTierWattsText(baseTier.Key, _startupRequest.TierTargetWatts.Value);
-            }
-
-            ApplyTierInternal(baseTier, _startupRequest.TierTargetWatts);
+            ApplyTierInternal(baseTier);
             return;
         }
 
@@ -313,9 +299,20 @@ public partial class MainWindow : Window
         batteryCareMenu.DropDownItems.Add(smartChargeStatusItem);
         batteryCareMenu.DropDownItems.Add(chargeThresholdStatusItem);
         batteryCareMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
-        batteryCareMenu.DropDownItems.Add("Enable 75-80% Threshold", null, (_, _) => Dispatcher.Invoke(() => SetChargeThresholdFromTray(true)));
-        batteryCareMenu.DropDownItems.Add("Disable Threshold", null, (_, _) => Dispatcher.Invoke(() => SetChargeThresholdFromTray(false)));
+        batteryCareMenu.DropDownItems.Add("Enable 75-80% Threshold", null, (_, _) => Dispatcher.Invoke(() => SetChargeThreshold(true)));
+        batteryCareMenu.DropDownItems.Add("Disable Threshold", null, (_, _) => Dispatcher.Invoke(() => SetChargeThreshold(false)));
         batteryCareMenu.DropDownItems.Add("Refresh Battery Care Status", null, (_, _) => Dispatcher.Invoke(RefreshBatteryStatus));
+
+        _tabletModeTrayMenu.DropDownItems.Add(new Forms.ToolStripMenuItem("Enable Tablet Mode", null,
+            async (_, _) => await Dispatcher.Invoke(() => SetTabletModeAsync(true)))
+        {
+            ShortcutKeyDisplayString = EnableTabletShortcut,
+        });
+        _tabletModeTrayMenu.DropDownItems.Add(new Forms.ToolStripMenuItem("Disable Tablet Mode", null,
+            async (_, _) => await Dispatcher.Invoke(() => SetTabletModeAsync(false)))
+        {
+            ShortcutKeyDisplayString = DisableTabletShortcut,
+        });
         menu.Items.Add(batteryTrayItem);
         menu.Items.Add(powerPlansMenu);
         menu.Items.Add(fanControlMenu);
@@ -323,6 +320,7 @@ public partial class MainWindow : Window
         menu.Items.Add(startupMenu);
         menu.Items.Add(autoSleepMenu);
         menu.Items.Add(batteryCareMenu);
+        menu.Items.Add(_tabletModeTrayMenu);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Open", null, (_, _) => Dispatcher.Invoke(ShowFromTray));
         menu.Items.Add("Stop", null, (_, _) => Dispatcher.Invoke(StopAutomation));
@@ -334,7 +332,7 @@ public partial class MainWindow : Window
     {
         if (PowerProfileCatalog.DefaultTiers.TryGetValue(key, out var tier))
         {
-            ApplyTierWithAdminGuard(tier, ReadTargetWatts(tier.Key));
+            ApplyTierWithAdminGuard(tier);
         }
     }
 
@@ -363,7 +361,6 @@ public partial class MainWindow : Window
         var text = _settings.EfficiencyEnabled
             ? $"Efficiency rules: {FormatWatchlist(_settings.Watchlist)}"
             : "Efficiency rules: off";
-        EfficiencyText.Text = text;
         EfficiencyRulesText.Text = text;
         _autoEfficiencyTrayItem.Text = _settings.EfficiencyEnabled
             ? $"Auto efficiency: {FormatWatchlist(_settings.Watchlist)}"
@@ -425,6 +422,17 @@ public partial class MainWindow : Window
         {
             var scheme = _powerService.GetActiveScheme();
             SchemeText.Text = $"Scheme: {scheme.Name}";
+            if (scheme.Name.Equals(WindowsPowerService.ManagedSchemeName, StringComparison.OrdinalIgnoreCase) &&
+                _settings.LastTierKey is string key && PowerProfileCatalog.DefaultTiers.TryGetValue(key, out var tier))
+            {
+                ShowAppliedTier(tier, PowerProfileCatalog.Resolve(tier, _settings.QuietFan));
+            }
+            else
+            {
+                _currentProfileKey = null;
+                ModeText.Text = "Mode: idle";
+                CpuCapText.Text = "CPU policy: not applied";
+            }
         }
         catch (Exception ex)
         {
@@ -449,6 +457,9 @@ public partial class MainWindow : Window
         var estimate = _powerService.GetBatteryEstimate();
         UpdateStatusRefreshInterval(estimate);
         BatteryEstimateText.Text = $"Battery: {estimate.Summary}";
+        BatteryRateText.Text = estimate.BatteryRateWatts is double watts
+            ? FormatBatteryRateText(watts)
+            : "Battery power: unavailable";
         _batteryTrayItem.Text = $"Battery: {estimate.Summary}";
 
         var batteryCare = _powerService.GetLenovoBatteryCareStatus();
@@ -463,9 +474,14 @@ public partial class MainWindow : Window
                     : "Charge threshold: off"
                 : "Charge threshold: unavailable"
             : "Charge threshold: unavailable";
+        BatteryCareDetailsText.Text = batteryCare.IsAvailable
+            ? $"{_smartChargeStatusItem.Text}\n{_chargeThresholdStatusItem.Text}"
+            : $"Unavailable ({batteryCare.Summary})";
+        EnableThresholdButton.IsEnabled = DisableThresholdButton.IsEnabled =
+            batteryCare.IsAvailable && batteryCare.ChargeThresholdSupported;
 
-        UpdateTrayIcon(estimate);
-        _notifyIcon.Text = BuildTrayToolTip(estimate);
+        _lastBatteryEstimate = estimate;
+        RefreshTrayMode();
     }
 
     private void UpdateStatusRefreshInterval(BatteryEstimate estimate)
@@ -482,9 +498,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplyTierWithAdminGuard(PowerTier baseTier, double? targetOverride)
+    private void ApplyTierWithAdminGuard(PowerTier baseTier)
     {
-        var result = _adminService.EnsureAdministrator(this, "Applying power tiers", BuildStartupRequest(baseTier.Key, targetOverride));
+        var result = _adminService.EnsureAdministrator(this, "Applying power tiers", BuildStartupRequest(baseTier.Key));
         if (result == AdminPromptResult.Relaunching)
         {
             _allowClose = true;
@@ -497,43 +513,43 @@ public partial class MainWindow : Window
             return;
         }
 
-        ApplyTierInternal(baseTier, targetOverride);
+        ApplyTierInternal(baseTier);
     }
 
-    private void ApplyTierInternal(PowerTier baseTier, double? targetOverride)
+    private void ApplyTierInternal(PowerTier baseTier, bool? quietFan = null)
     {
-        var targetWatts = targetOverride ?? ReadTargetWatts(baseTier.Key);
-        if (targetWatts is null)
-        {
-            MessageBox.Show(this, $"Enter a valid positive watt target for {baseTier.Label}.", "Invalid Watts", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
-        }
-
-        var tier = baseTier.WithPowerBudget(targetWatts.Value);
+        var useQuiet = quietFan ?? _settings.QuietFan;
+        var tier = PowerProfileCatalog.Resolve(baseTier, useQuiet);
 
         try
         {
-            var scheme = _powerService.ApplyTier(tier, tier.MaxCpuPercent, _settings.QuietFan);
-            _currentTier = tier;
-            _currentProfileKey = baseTier.Key;
-            _currentTargetWatts = targetWatts.Value;
-            _currentCpuPercent = tier.MaxCpuPercent;
-            _currentSourceMode = null;
+            var scheme = _powerService.ApplyTier(tier);
+            _settings.LastTierKey = baseTier.Key;
+            _settings.QuietFan = useQuiet;
+            if (quietFan is null || _currentProfileKey != baseTier.Key)
+            {
+                _currentSourceMode = null;
+            }
             SchemeText.Text = $"Scheme: {scheme.Name}";
-            ModeText.Text = $"Mode: {tier.Label} ({tier.TargetWatts:0.#} W target)";
-            CpuCapText.Text = $"CPU cap: {_currentCpuPercent}%";
-            _settings.TierTargets[baseTier.Key] = targetWatts.Value;
+            ShowAppliedTier(baseTier, tier);
+            RefreshFanControlState();
             SaveSettings();
-            _logger.Info($"{tier.Label} applied at {tier.TargetWatts:0.#} W target with an effective CPU cap of {_currentCpuPercent}%.");
-            _logger.Info("Telemetry remains disabled for responsiveness.");
+            _logger.Info($"{tier.Label} applied with CPU policy {tier.PolicySummary}.");
             UpdateAutomationTimer();
-            RefreshBatteryStatus();
+            RefreshTrayMode();
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Power Configuration Failed", MessageBoxButton.OK, MessageBoxImage.Error);
             _logger.Info($"Failed to apply {baseTier.Label}: {ex.Message}");
         }
+    }
+
+    private void ShowAppliedTier(PowerTier selected, PowerTier effective)
+    {
+        _currentProfileKey = selected.Key;
+        ModeText.Text = _settings.QuietFan ? $"Mode: {selected.Label} + Quiet Fan" : $"Mode: {selected.Label}";
+        CpuCapText.Text = $"CPU policy: {effective.PolicySummary}";
     }
 
     private void EnableEfficiencyInternal()
@@ -676,9 +692,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        _currentSourceMode = desiredSource;
         _logger.Info($"Power source changed to {desiredSource}. Applying {tier.Label} profile.");
-        ApplyTierInternal(tier, ReadTargetWatts(tier.Key));
+        ApplyTierInternal(tier);
+        _currentSourceMode = desiredSource;
     }
 
     private void UpdateAutomationTimer()
@@ -701,18 +717,13 @@ public partial class MainWindow : Window
         _settings.Watchlist = NormalizeWatchlistForStorage(WatchlistBox.Text);
         _settings.AcTierKey = AcProfileComboBox.SelectedValue as string ?? "high";
         _settings.BatteryTierKey = BatteryProfileComboBox.SelectedValue as string ?? "low";
-        _settings.LaunchAtStartup = _startupService.IsEnabled();
-        _settings.TierTargets["high"] = ReadTargetWatts("high") ?? PowerProfileCatalog.DefaultTiers["high"].TargetWatts;
-        _settings.TierTargets["mid"] = ReadTargetWatts("mid") ?? PowerProfileCatalog.DefaultTiers["mid"].TargetWatts;
-        _settings.TierTargets["low"] = ReadTargetWatts("low") ?? PowerProfileCatalog.DefaultTiers["low"].TargetWatts;
         _settingsService.Save(_settings);
     }
 
-    private StartupRequest BuildStartupRequest(string? tierKey = null, double? tierTargetWatts = null)
+    private StartupRequest BuildStartupRequest(string? tierKey = null)
     {
         return new StartupRequest(
             tierKey,
-            tierTargetWatts,
             _settings.EfficiencyEnabled,
             NormalizeWatchlistForStorage(WatchlistBox.Text),
             _settings.QuietFan,
@@ -753,43 +764,6 @@ public partial class MainWindow : Window
         return string.Join(", ", items);
     }
 
-    private double? ReadTargetWatts(string key)
-    {
-        var text = key switch
-        {
-            "high" => HighWattsBox.Text,
-            "mid" => MidWattsBox.Text,
-            "low" => LowWattsBox.Text,
-            _ => null,
-        };
-
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var watts) && watts > 0
-            ? watts
-            : null;
-    }
-
-    private void SetTierWattsText(string key, double watts)
-    {
-        var formatted = watts.ToString("0.##", CultureInfo.InvariantCulture);
-        switch (key)
-        {
-            case "high":
-                HighWattsBox.Text = formatted;
-                break;
-            case "mid":
-                MidWattsBox.Text = formatted;
-                break;
-            case "low":
-                LowWattsBox.Text = formatted;
-                break;
-        }
-    }
-
     private void HideToTray()
     {
         if (_isHiddenToTray)
@@ -820,20 +794,34 @@ public partial class MainWindow : Window
         RegisterHotkey(source.Handle, HotkeyBalanced, VkF2, "Ctrl+F2");
         RegisterHotkey(source.Handle, HotkeyPowerSaving, VkF3, "Ctrl+F3");
         RegisterHotkey(source.Handle, HotkeyFanControl, VkF4, "Ctrl+F4");
+        if (_powerService.GetTabletModeState().Available)
+        {
+            const uint modifiers = ModAlt | ModShift | ModNoRepeat;
+            var enableRegistered = RegisterHotkey(source.Handle, HotkeyEnableTablet, '1', EnableTabletShortcut, modifiers);
+            var disableRegistered = RegisterHotkey(source.Handle, HotkeyDisableTablet, '2', DisableTabletShortcut, modifiers);
+            TabletShortcutsText.Text = (enableRegistered, disableRegistered) switch
+            {
+                (true, true) => $"{EnableTabletShortcut} on  /  {DisableTabletShortcut} off",
+                (false, true) => $"{EnableTabletShortcut} unavailable  /  {DisableTabletShortcut} off",
+                (true, false) => $"{EnableTabletShortcut} on  /  {DisableTabletShortcut} unavailable",
+                _ => "Tablet shortcuts unavailable",
+            };
+        }
+
         _hotkeysRegistered = true;
     }
 
-    private void RegisterHotkey(IntPtr handle, int id, uint virtualKey, string label)
+    private bool RegisterHotkey(IntPtr handle, int id, uint virtualKey, string label, uint modifiers = ModControl)
     {
-        if (!RegisterHotKey(handle, id, ModControl, virtualKey))
+        if (!RegisterHotKey(handle, id, modifiers, virtualKey))
         {
             var error = Marshal.GetLastWin32Error();
             _logger.Info($"Could not register global hotkey {label} (error {error}).");
+            return false;
         }
-        else
-        {
-            _logger.Info($"Registered global hotkey {label}.");
-        }
+
+        _logger.Info($"Registered global hotkey {label}.");
+        return true;
     }
 
     private void UnregisterGlobalHotkeys()
@@ -848,6 +836,8 @@ public partial class MainWindow : Window
         UnregisterHotKey(source.Handle, HotkeyBalanced);
         UnregisterHotKey(source.Handle, HotkeyPowerSaving);
         UnregisterHotKey(source.Handle, HotkeyFanControl);
+        UnregisterHotKey(source.Handle, HotkeyEnableTablet);
+        UnregisterHotKey(source.Handle, HotkeyDisableTablet);
         _hotkeysRegistered = false;
     }
 
@@ -868,19 +858,25 @@ public partial class MainWindow : Window
         {
             case HotkeyHighPerformance:
                 _logger.Info("Global hotkey Ctrl+F1 pressed.");
-                ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["high"], ReadTargetWatts("high"));
+                ApplyTierFromTray("high");
                 break;
             case HotkeyBalanced:
                 _logger.Info("Global hotkey Ctrl+F2 pressed.");
-                ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["mid"], ReadTargetWatts("mid"));
+                ApplyTierFromTray("mid");
                 break;
             case HotkeyPowerSaving:
                 _logger.Info("Global hotkey Ctrl+F3 pressed.");
-                ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["low"], ReadTargetWatts("low"));
+                ApplyTierFromTray("low");
                 break;
             case HotkeyFanControl:
                 _logger.Info("Global hotkey Ctrl+F4 pressed.");
                 SetQuietFan(!_settings.QuietFan);
+                break;
+            case HotkeyEnableTablet:
+                _ = SetTabletModeAsync(true);
+                break;
+            case HotkeyDisableTablet:
+                _ = SetTabletModeAsync(false);
                 break;
         }
     }
@@ -944,7 +940,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void StatusTimer_OnTick(object? sender, EventArgs e) => RefreshBatteryStatus();
+    private void StatusTimer_OnTick(object? sender, EventArgs e)
+    {
+        RefreshBatteryStatus();
+        RefreshTabletModeState();
+    }
 
     private void MainWindow_OnStateChanged(object? sender, EventArgs e)
     {
@@ -958,6 +958,13 @@ public partial class MainWindow : Window
     {
         if (_allowClose)
         {
+            if (_tabletModeBusy)
+            {
+                _allowClose = false;
+                e.Cancel = true;
+                return;
+            }
+
             _statusTimer.Stop();
             UnregisterGlobalHotkeys();
             _notifyIcon.Visible = false;
@@ -972,19 +979,20 @@ public partial class MainWindow : Window
     }
 
     private void ApplyHighButton_OnClick(object sender, RoutedEventArgs e) =>
-        ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["high"], ReadTargetWatts("high"));
+        ApplyTierFromTray("high");
 
     private void ApplyMidButton_OnClick(object sender, RoutedEventArgs e) =>
-        ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["mid"], ReadTargetWatts("mid"));
+        ApplyTierFromTray("mid");
 
     private void ApplyLowButton_OnClick(object sender, RoutedEventArgs e) =>
-        ApplyTierWithAdminGuard(PowerProfileCatalog.DefaultTiers["low"], ReadTargetWatts("low"));
+        ApplyTierFromTray("low");
 
-    private void RefreshSchemeButton_OnClick(object sender, RoutedEventArgs e)
+    private void RefreshStatusButton_OnClick(object sender, RoutedEventArgs e)
     {
         RefreshScheme();
         UpdatePowerSourceLabel();
         RefreshBatteryStatus();
+        RefreshTabletModeState();
         RefreshStartupState();
         RefreshAutoSleepState();
         SaveSettings();
@@ -994,27 +1002,27 @@ public partial class MainWindow : Window
 
     private void SetQuietFan(bool enabled)
     {
-        if (_settings.QuietFan == enabled)
+        if (_settings.QuietFan == enabled && (!enabled || _currentProfileKey is not null))
         {
             RefreshFanControlState();
             return;
         }
 
-        _settings.QuietFan = enabled;
-        SaveSettings();
-        RefreshFanControlState();
-        var state = enabled ? "enabled" : "disabled";
-        _logger.Info($"Quiet fan bias {state}.");
-
-        if (_currentProfileKey is null)
+        if (_currentProfileKey is null && !enabled)
         {
-            _logger.Info("Quiet fan bias will take effect the next time you apply a profile.");
+            _settings.QuietFan = false;
+            SaveSettings();
+            RefreshFanControlState();
+            RefreshTrayMode();
             return;
         }
 
-        var result = _adminService.EnsureAdministrator(this, "Applying quiet fan bias", BuildStartupRequest(_currentProfileKey, _currentTargetWatts));
+        var tier = PowerProfileCatalog.DefaultTiers[_currentProfileKey ?? "mid"];
+        var result = _adminService.EnsureAdministrator(this, "Applying Quiet Fan", BuildStartupRequest(tier.Key) with { QuietFan = enabled });
         if (result == AdminPromptResult.Relaunching)
         {
+            _settings.QuietFan = enabled;
+            SaveSettings();
             _allowClose = true;
             Close();
             return;
@@ -1025,13 +1033,84 @@ public partial class MainWindow : Window
             return;
         }
 
-        _logger.Info($"Reapplying {PowerProfileCatalog.DefaultTiers[_currentProfileKey].Label} so the quiet-fan change takes effect.");
-        ApplyTierInternal(PowerProfileCatalog.DefaultTiers[_currentProfileKey], _currentTargetWatts);
+        ApplyTierInternal(tier, enabled);
     }
 
     private void EnableQuietFanButton_OnClick(object sender, RoutedEventArgs e) => SetQuietFan(true);
 
     private void DisableQuietFanButton_OnClick(object sender, RoutedEventArgs e) => SetQuietFan(false);
+
+    private void RefreshTabletModeState()
+    {
+        var (available, enabled) = _tabletModeBusy ? (true, (bool?)null) : _powerService.GetTabletModeState();
+        var status = _tabletModeBusy ? "Updating devices..." : (available, enabled) switch
+        {
+            (false, _) => "Unavailable on this device",
+            (_, true) => "Digitizer and rotation on",
+            (_, false) => "Digitizer and rotation off",
+            _ => "Devices partially enabled",
+        };
+        var posture = available && !_tabletModeBusy ? WindowsPowerService.IsWindowsInTabletPosture() : null;
+        TabletModeText.Text = posture is bool tablet ? $"{status}\nWindows posture: {(tablet ? "tablet" : "laptop")}" : status;
+        _tabletModeTrayMenu.Text = $"Tablet Mode: {status}";
+        EnableTabletButton.IsEnabled = DisableTabletButton.IsEnabled = _tabletModeTrayMenu.Enabled = available && !_tabletModeBusy;
+    }
+
+    private async void EnableTabletButton_OnClick(object sender, RoutedEventArgs e) => await SetTabletModeAsync(true);
+
+    private async void DisableTabletButton_OnClick(object sender, RoutedEventArgs e) => await SetTabletModeAsync(false);
+
+    private async Task SetTabletModeAsync(bool enabled)
+    {
+        if (_tabletModeBusy)
+        {
+            return;
+        }
+
+        _tabletModeBusy = true;
+        RefreshTabletModeState();
+        try
+        {
+            var warning = await Task.Run(() => _powerService.SetTabletMode(enabled));
+            var message = enabled ? "Digitizer and rotation enabled." : "Digitizer and rotation disabled.";
+            if (warning is not null)
+            {
+                message = $"{message} {warning}";
+            }
+            else if (!enabled && WindowsPowerService.IsWindowsInTabletPosture() == false)
+            {
+                message = $"{message} Windows reports laptop posture.";
+            }
+
+            _logger.Info(message);
+            if (_isHiddenToTray)
+            {
+                _notifyIcon.ShowBalloonTip(2200, "Tablet Mode", message,
+                    warning is null ? Forms.ToolTipIcon.Info : Forms.ToolTipIcon.Warning);
+            }
+            else if (warning is not null)
+            {
+                MessageBox.Show(this, message, "Tablet Mode", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Tablet mode update failed: {ex.Message}");
+            if (_isHiddenToTray)
+            {
+                _notifyIcon.ShowBalloonTip(3500, "Tablet Mode Update Failed", ex.Message, Forms.ToolTipIcon.Error);
+            }
+            else
+            {
+                MessageBox.Show(this, ex.Message, "Tablet Mode Update Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            _tabletModeBusy = false;
+            RefreshTabletModeState();
+        }
+    }
 
     private void EnableAutoSourceButton_OnClick(object sender, RoutedEventArgs e)
     {
@@ -1206,9 +1285,15 @@ public partial class MainWindow : Window
 
     private void ExitButton_OnClick(object sender, RoutedEventArgs e) => ExitApplication();
 
-    private void SetChargeThresholdFromTray(bool enabled)
+    private void EnableThresholdButton_OnClick(object sender, RoutedEventArgs e) => SetChargeThreshold(true);
+
+    private void DisableThresholdButton_OnClick(object sender, RoutedEventArgs e) => SetChargeThreshold(false);
+
+    private void RefreshBatteryCareButton_OnClick(object sender, RoutedEventArgs e) => RefreshBatteryStatus();
+
+    private void SetChargeThreshold(bool enabled)
     {
-        var request = BuildStartupRequest(_currentProfileKey, _currentTargetWatts);
+        var request = BuildStartupRequest(_currentProfileKey);
         var actionName = enabled ? "Enabling Lenovo battery threshold" : "Disabling Lenovo battery threshold";
         var result = _adminService.EnsureAdministrator(this, actionName, request);
         if (result == AdminPromptResult.Relaunching)
@@ -1259,31 +1344,29 @@ public partial class MainWindow : Window
             : $"{magnitude}W out";
     }
 
-    private string BuildCompactModeText()
+    private string BuildCompactModeText() => _currentProfileKey switch
     {
-        if (_currentTier is null)
+        null => "idle",
+        _ when _settings.QuietFan => "Quiet",
+        "high" => "High",
+        "mid" => "Balanced",
+        "low" => "Saving",
+        _ => GetTierLabel(_currentProfileKey),
+    };
+
+    private void RefreshTrayMode()
+    {
+        if (_lastBatteryEstimate is not { } estimate)
         {
-            return "idle";
+            return;
         }
 
-        var label = _currentTier.Key.ToLowerInvariant() switch
-        {
-            "high" => "High",
-            "mid" => "Balanced",
-            "low" => "Saving",
-            _ => _currentTier.Label,
-        };
-
-        return $"{label} {_currentCpuPercent}%";
-    }
-
-    private void UpdateTrayIcon(BatteryEstimate estimate)
-    {
-        var newIcon = CreateBatteryTrayIcon(estimate, _currentTier?.Key, _settings.QuietFan);
+        var newIcon = CreateBatteryTrayIcon(estimate, _currentProfileKey, _settings.QuietFan);
         var previousIcon = _trayIcon;
         _trayIcon = newIcon;
         _notifyIcon.Icon = newIcon;
         previousIcon?.Dispose();
+        _notifyIcon.Text = BuildTrayToolTip(estimate);
     }
 
     private static Icon CreateBatteryTrayIcon(BatteryEstimate estimate, string? tierKey, bool quietFanEnabled)
@@ -1295,7 +1378,7 @@ public partial class MainWindow : Window
 
         var accentColor = GetModeAccentColor(tierKey);
         using var textFont = new System.Drawing.Font("Tahoma", 6.1f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-        using var compactTextFont = new System.Drawing.Font("Tahoma", 6.8f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
+        using var compactTextFont = new System.Drawing.Font("Tahoma", 9.07f, System.Drawing.FontStyle.Bold, GraphicsUnit.Pixel);
         using var twoDigitTextFont = new System.Drawing.Font("Tahoma", 6.5f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
         using var smallTextFont = new System.Drawing.Font("Tahoma", 5.3f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
 
@@ -1386,27 +1469,17 @@ public partial class MainWindow : Window
 
         var wholeText = wholeHours.ToString(CultureInfo.InvariantCulture);
         var tenthText = tenthHours.ToString(CultureInfo.InvariantCulture);
-        var font = wholeText.Length == 1 ? compactTextFont : twoDigitTextFont;
-        using var format = new StringFormat(StringFormat.GenericTypographic)
-        {
-            Alignment = StringAlignment.Near,
-            LineAlignment = StringAlignment.Near,
-            FormatFlags = StringFormatFlags.NoClip | StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
-        };
-        var wholeSize = graphics.MeasureString(wholeText, font, PointF.Empty, format);
-        var tenthSize = graphics.MeasureString(tenthText, font, PointF.Empty, format);
-        const float dotWidth = 2.35f;
-        const float gap = 0.25f;
-        var totalWidth = wholeSize.Width + dotWidth + tenthSize.Width + (gap * 2);
-        var startX = Math.Max(-0.2f, (16.0f - totalWidth) / 2.0f) + 0.25f;
-        var baselineY = wholeText.Length == 1 ? 2.0f : 3.1f;
-        var dotTopY = wholeText.Length == 1 ? 11.75f : 11.15f;
+        using var format = StringFormat.GenericTypographic;
+        var halfDigitWidth = graphics.MeasureString(wholeText, compactTextFont, PointF.Empty, format).Width / 2.0f;
+        const float digitY = 3.0f;
 
-        graphics.DrawString(wholeText, font, textBrush, new PointF(startX + 1.0f, baselineY), format);
-        var dotX = startX + wholeSize.Width + gap - 1.0f;
-        var tenthX = dotX + dotWidth + gap;
-        graphics.FillEllipse(textBrush, dotX, dotTopY, dotWidth, dotWidth);
-        graphics.DrawString(tenthText, font, textBrush, new PointF(tenthX, baselineY), format);
+        graphics.DrawString(wholeText, compactTextFont, textBrush, new PointF(3.75f - halfDigitWidth, digitY), format);
+        graphics.DrawString(tenthText, compactTextFont, textBrush, new PointF(12.25f - halfDigitWidth, digitY), format);
+        // Place the decimal immediately below the baseline so wide feet cannot touch it.
+        var previousSmoothing = graphics.SmoothingMode;
+        graphics.SmoothingMode = SmoothingMode.None;
+        graphics.FillRectangle(textBrush, 7, 12, 2, 2);
+        graphics.SmoothingMode = previousSmoothing;
     }
 
     private static void DrawTwoDigitText(
