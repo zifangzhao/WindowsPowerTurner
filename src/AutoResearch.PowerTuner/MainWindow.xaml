@@ -15,6 +15,7 @@
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -26,7 +27,7 @@
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="1.35*" />
             </Grid.ColumnDefinitions>
             <StackPanel>
               <TextBlock Text="Windows Power Turner"
@@ -38,13 +39,20 @@
                          FontSize="14"
                          Text="Power profiles, battery care, and laptop controls" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <Button x:Name="BenchmarkButton" Content="Benchmark" Style="{StaticResource SecondaryButtonStyle}"
+                      ToolTip="Compare Windows power modes and Turner presets on one chart."
+                      Click="BenchmarkButton_OnClick" />
+              <Button Content="CPU Calibration" Style="{StaticResource SecondaryButtonStyle}"
+                      Click="CalibrateButton_OnClick" />
+              <Button Content="CPU Plan Settings" Style="{StaticResource SecondaryButtonStyle}"
+                      Click="CpuPlanSettingsButton_OnClick" />
               <Button Content="Refresh Status"
                       Click="RefreshStatusButton_OnClick" />
               <Button Content="Minimize to Tray"
                       Style="{StaticResource SecondaryButtonStyle}"
                       Click="MinimizeToTrayButton_OnClick" />
-            </StackPanel>
+            </WrapPanel>
           </Grid>
         </Border>
 
@@ -60,6 +68,11 @@
               <TextBlock x:Name="BatteryEstimateText" FontWeight="SemiBold" />
               <TextBlock x:Name="PowerSourceText" Margin="0,6,0,0" />
               <TextBlock x:Name="BatteryRateText" Margin="0,6,0,0" />
+              <TextBlock x:Name="PackagePowerText" Margin="0,6,0,0"
+                         ToolTip="Average CPU package power since the preceding sample. Not total laptop power." />
+              <CheckBox x:Name="PowerTelemetryCheckBox" Content="Show power telemetry" Margin="0,10,0,0"
+                        ToolTip="Measure battery and CPU package watts independently of the selected power preset."
+                        Click="PowerTelemetryCheckBox_OnClick" />
             </StackPanel>
           </UniformGrid>
         </Border>
@@ -69,7 +82,7 @@
             <StackPanel>
               <TextBlock Text="High Performance" FontSize="22" FontWeight="SemiBold" />
               <TextBlock Margin="0,10,0,12"
-                         Text="Allows P-core turbo while limiting the E-cores." />
+                         Text="Favors P-core turbo for short threads. Requests E-cores only for long threads." />
               <TextBlock x:Name="HighPolicyText" Margin="0,0,0,12" FontWeight="SemiBold" />
               <Button Content="Apply High Performance" ToolTip="Ctrl+F1" Click="ApplyHighButton_OnClick" />
             </StackPanel>
@@ -79,7 +92,7 @@
             <StackPanel>
               <TextBlock Text="Balanced" FontSize="22" FontWeight="SemiBold" />
               <TextBlock Margin="0,10,0,12"
-                         Text="Reduces CPU power for everyday work." />
+                         Text="Prefers E-cores for short threads. Requests E-cores only for long threads." />
               <TextBlock x:Name="MidPolicyText" Margin="0,0,0,12" FontWeight="SemiBold" />
               <Button Content="Apply Balanced" ToolTip="Ctrl+F2" Click="ApplyMidButton_OnClick" />
             </StackPanel>
@@ -89,7 +102,7 @@
             <StackPanel>
               <TextBlock Text="Power Saving" FontSize="22" FontWeight="SemiBold" />
               <TextBlock Margin="0,10,0,12"
-                         Text="Limits CPU power for light tasks and battery use." />
+                         Text="Favors a few efficient cores. Device savings can be set separately below." />
               <TextBlock x:Name="LowPolicyText" Margin="0,0,0,12" FontWeight="SemiBold" />
               <Button Content="Apply Power Saving" ToolTip="Ctrl+F3" Click="ApplyLowButton_OnClick" />
             </StackPanel>
@@ -101,7 +114,7 @@
             <StackPanel>
               <TextBlock Text="Fan Control" FontSize="18" FontWeight="SemiBold" />
               <TextBlock Margin="0,8,0,12"
-                         Text="Quiet Fan limits CPU power and requests quieter cooling. Press Ctrl+F4 to toggle it." />
+                         Text="Quiet Fan requests Best power efficiency and uses quieter High and Balanced CPU settings. Press Ctrl+F4 to toggle it." />
               <TextBlock x:Name="FanControlText"
                          Margin="0,0,0,12"
                          FontWeight="SemiBold"
@@ -120,10 +133,9 @@
               <TextBlock Text="Battery Care" FontSize="18" FontWeight="SemiBold" />
               <TextBlock x:Name="BatteryCareDetailsText" Margin="0,8,0,12" Text="Checking Lenovo battery care..." />
               <WrapPanel>
-                <Button x:Name="EnableThresholdButton" Content="Enable 75-80% Limit" IsEnabled="False"
-                        Click="EnableThresholdButton_OnClick" />
-                <Button x:Name="DisableThresholdButton" Content="Disable Limit" IsEnabled="False"
-                        Style="{StaticResource SecondaryButtonStyle}" Click="DisableThresholdButton_OnClick" />
+                <Button x:Name="SmartChargeButton" Content="Enable Smart Charge" IsEnabled="False"
+                        ToolTip="Toggle Lenovo Smart Charge (75-80% when active)."
+                        Click="SmartChargeButton_OnClick" />
                 <Button Content="Refresh" AutomationProperties.Name="Refresh Battery Care"
                         Style="{StaticResource SecondaryButtonStyle}" Click="RefreshBatteryCareButton_OnClick" />
               </WrapPanel>
@@ -146,32 +158,110 @@
           </Border>
         </UniformGrid>
 
-        <UniformGrid Grid.Row="4" Columns="3" Margin="0,0,-12,0">
-          <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,12,12">
-            <StackPanel>
-              <TextBlock Text="Automatic Profiles" FontSize="18" FontWeight="SemiBold" />
-              <TextBlock Margin="0,8,0,12"
-                         Text="Automatic AC and battery switching stays separate from fan control and efficiency rules." />
-              <TextBlock x:Name="AutoSourceText"
-                         Margin="0,0,0,12"
-                         FontWeight="SemiBold"
-                         Text="Automatic profiles: off" />
-              <Label Content="AC profile" Target="{Binding ElementName=AcProfileComboBox}" Padding="0,0,0,4" />
-              <ComboBox x:Name="AcProfileComboBox" DisplayMemberPath="Label" SelectedValuePath="Key" />
-              <Label Content="Battery profile" Target="{Binding ElementName=BatteryProfileComboBox}" Padding="0,0,0,4" />
-              <ComboBox x:Name="BatteryProfileComboBox" DisplayMemberPath="Label" SelectedValuePath="Key" />
-              <WrapPanel>
-                <Button Content="Enable Auto AC/Battery" Click="EnableAutoSourceButton_OnClick" />
-                <Button Content="Disable Auto Switching"
-                        Style="{StaticResource SecondaryButtonStyle}"
-                        Click="DisableAutoSourceButton_OnClick" />
+        <Border Grid.Row="4" x:Name="PeripheralPowerPanel" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+          <StackPanel>
+            <DockPanel Margin="0,0,0,6">
+              <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
+                <Button Content="Enable All" Tag="All" AutomationProperties.Name="Enable all peripheral savings"
+                        ToolTip="Alt+Shift+3"
+                        Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable All" Tag="All" AutomationProperties.Name="Disable all peripheral savings"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore All" Tag="All" AutomationProperties.Name="Restore all previous peripheral settings"
+                        ToolTip="Alt+Shift+4"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
               </WrapPanel>
-            </StackPanel>
-          </Border>
+              <TextBlock Text="Peripheral Power" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBlock x:Name="PeripheralShortcutsText" Margin="0,0,0,6" />
+            <TextBlock Text="Disable keeps the original values backed up. Restore reapplies them and clears the backup."
+                       Margin="0,0,0,4" />
+            <TextBlock x:Name="PeripheralPlanText" Text="Checking peripheral settings..." FontWeight="SemiBold" Margin="0,0,0,12" />
 
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="120" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="120" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <Grid.Resources>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                  <Setter Property="VerticalAlignment" Value="Center" />
+                  <Setter Property="Margin" Value="0,0,10,8" />
+                </Style>
+              </Grid.Resources>
+
+              <TextBlock Grid.Row="0" Text="Intel GPU" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="Maximum Battery Life where supported." />
+              <TextBlock Grid.Row="0" Grid.Column="2" x:Name="GpuPeripheralStatus" Text="Checking..." FontWeight="SemiBold" />
+              <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal">
+                <Button Content="Enable" Tag="Gpu" AutomationProperties.Name="Enable Intel GPU savings" Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable" Tag="Gpu" AutomationProperties.Name="Disable Intel GPU savings" Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore" Tag="Gpu" AutomationProperties.Name="Restore Intel GPU power" Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="1" Text="NVMe / PCIe" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="Earlier SSD idle and maximum PCIe link savings." />
+              <TextBlock Grid.Row="1" Grid.Column="2" x:Name="NvmePeripheralStatus" Text="Checking..." FontWeight="SemiBold" />
+              <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal">
+                <Button Content="Enable" Tag="Nvme" AutomationProperties.Name="Enable NVMe and PCIe savings" Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable" Tag="Nvme" AutomationProperties.Name="Disable NVMe / PCIe savings" Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore" Tag="Nvme" AutomationProperties.Name="Restore NVMe and PCIe power" Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="2" Text="USB" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="Selective suspend and maximum USB 3 link savings." />
+              <TextBlock Grid.Row="2" Grid.Column="2" x:Name="UsbPeripheralStatus" Text="Checking..." FontWeight="SemiBold" />
+              <StackPanel Grid.Row="2" Grid.Column="3" Orientation="Horizontal">
+                <Button Content="Enable" Tag="Usb" AutomationProperties.Name="Enable USB savings" Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable" Tag="Usb" AutomationProperties.Name="Disable USB savings" Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore" Tag="Usb" AutomationProperties.Name="Restore USB power" Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="3" Text="Wi-Fi policy" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="3" Grid.Column="1" Text="Maximum Power Saving for the app's power plan." />
+              <TextBlock Grid.Row="3" Grid.Column="2" x:Name="WifiPeripheralStatus" Text="Checking..." FontWeight="SemiBold" />
+              <StackPanel Grid.Row="3" Grid.Column="3" Orientation="Horizontal">
+                <Button Content="Enable" Tag="Wifi" AutomationProperties.Name="Enable Wi-Fi policy savings" Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable" Tag="Wifi" AutomationProperties.Name="Disable Wi-Fi policy savings" Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore" Tag="Wifi" AutomationProperties.Name="Restore Wi-Fi power policy" Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="4" Text="Wi-Fi transmit" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="Lowest on Intel AX211. May reduce range or speed; adapter restart requires approval." />
+              <TextBlock Grid.Row="4" Grid.Column="2" x:Name="WifiTransmitPeripheralStatus" Text="Checking..." FontWeight="SemiBold" />
+              <StackPanel Grid.Row="4" Grid.Column="3" Orientation="Horizontal">
+                <Button Content="Enable" Tag="WifiTransmit" AutomationProperties.Name="Lower Wi-Fi transmit power" Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable" Tag="WifiTransmit" AutomationProperties.Name="Disable Wi-Fi transmit savings" Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore" Tag="WifiTransmit" AutomationProperties.Name="Restore Wi-Fi transmit power" Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
+              </StackPanel>
+
+              <TextBlock Grid.Row="5" Text="Brightness" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="Dim the internal display to 40% or lower, without brightening it." />
+              <TextBlock Grid.Row="5" Grid.Column="2" x:Name="BrightnessPeripheralStatus" Text="Checking..." FontWeight="SemiBold" />
+              <StackPanel Grid.Row="5" Grid.Column="3" Orientation="Horizontal">
+                <Button Content="Enable" Tag="Brightness" AutomationProperties.Name="Dim the internal display" Click="EnablePeripheralButton_OnClick" />
+                <Button Content="Disable" Tag="Brightness" AutomationProperties.Name="Disable Brightness savings" Style="{StaticResource SecondaryButtonStyle}" Click="DisablePeripheralButton_OnClick" />
+                <Button Content="Restore" Tag="Brightness" AutomationProperties.Name="Restore the previous brightness" Style="{StaticResource SecondaryButtonStyle}" Click="RestorePeripheralButton_OnClick" />
+              </StackPanel>
+            </Grid>
+            <TextBlock x:Name="PeripheralPowerText" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </Border>
+
+        <UniformGrid Grid.Row="5" Columns="2" Margin="0,0,-12,0">
           <Border Style="{StaticResource CardBorderStyle}">
             <StackPanel>
-              <TextBlock Text="Startup and Sleep" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12" />
+              <TextBlock Text="Startup" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12" />
               <TextBlock x:Name="StartupText"
                          Margin="0,0,0,12"
                          FontWeight="SemiBold"
@@ -181,16 +271,6 @@
                 <Button Content="Disable Startup"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Click="DisableStartupButton_OnClick" />
-              </WrapPanel>
-              <TextBlock x:Name="AutoSleepText"
-                         Margin="0,12,0,12"
-                         FontWeight="SemiBold"
-                         Text="Auto sleep: checking..." />
-              <WrapPanel>
-                <Button Content="Enable Auto Sleep" Click="EnableAutoSleepButton_OnClick" />
-                <Button Content="Disable Auto Sleep"
-                        Style="{StaticResource SecondaryButtonStyle}"
-                        Click="DisableAutoSleepButton_OnClick" />
               </WrapPanel>
             </StackPanel>
           </Border>
@@ -222,7 +302,7 @@
           </Border>
         </UniformGrid>
 
-        <Border Grid.Row="5" Style="{StaticResource CardBorderStyle}" Margin="0">
+        <Border Grid.Row="6" Style="{StaticResource CardBorderStyle}" Margin="0">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto" />

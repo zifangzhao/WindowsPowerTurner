@@ -32,28 +32,30 @@ public sealed class SettingsService
         {
             if (!File.Exists(SettingsPath))
             {
-                var defaults = new AppSettings();
-                defaults.Normalize();
-                return defaults;
+                return new AppSettings();
             }
 
             var json = File.ReadAllText(SettingsPath);
             var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
-            settings.Normalize();
+            settings.CpuPlans = settings.CpuPlans == null ? new(StringComparer.OrdinalIgnoreCase)
+                : new(settings.CpuPlans, StringComparer.OrdinalIgnoreCase);
             return settings;
         }
         catch
         {
-            var fallback = new AppSettings();
-            fallback.Normalize();
-            return fallback;
+            return new AppSettings();
         }
     }
 
     public void Save(AppSettings settings)
     {
-        settings.Normalize();
         var json = JsonSerializer.Serialize(settings, JsonOptions);
-        File.WriteAllText(SettingsPath, json);
+        var temp = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, json);
+            File.Move(temp, SettingsPath, overwrite: true);
+        }
+        finally { File.Delete(temp); }
     }
 }

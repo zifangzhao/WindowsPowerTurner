@@ -1,6 +1,13 @@
 Unicode true
 !include "MUI2.nsh"
 
+!ifndef APP_VERSION
+  !error "Run build_power_tuner_installer.bat to supply the published app version."
+!endif
+!ifndef APP_FILE_VERSION
+  !error "Run build_power_tuner_installer.bat to supply the published app file version."
+!endif
+
 !define APP_NAME "Windows Power Turner"
 !define APP_EXE "WindowsPowerTurner.exe"
 !define COMPANY_NAME "Windows Power Turner"
@@ -14,7 +21,7 @@ Unicode true
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
 !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchInstalledApp"
 
-Name "${APP_NAME}"
+Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUTPUT_EXE}"
 InstallDir "$ProgramFiles64\${APP_NAME}"
 InstallDirRegKey HKLM "${INSTALL_REG_KEY}" "InstallDir"
@@ -31,12 +38,21 @@ SetCompressor /FINAL zlib
 
 !insertmacro MUI_LANGUAGE "English"
 
+VIProductVersion "${APP_FILE_VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "${APP_NAME}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "CompanyName" "${COMPANY_NAME}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "${APP_NAME} Installer"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${APP_FILE_VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Licensed under the Apache License 2.0"
+
 Section "Install"
   SetOutPath "$INSTDIR"
   File /r "${PUBLISH_DIR}\*"
 
   WriteRegStr HKLM "${INSTALL_REG_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTALL_REG_KEY}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKLM "${UNINSTALL_REG_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_REG_KEY}" "Publisher" "${COMPANY_NAME}"
   WriteRegStr HKLM "${UNINSTALL_REG_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
   WriteRegStr HKLM "${UNINSTALL_REG_KEY}" "InstallLocation" "$INSTDIR"

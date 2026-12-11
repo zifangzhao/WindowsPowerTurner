@@ -1,0 +1,28 @@
+<UserControl x:Class="AutoResearch.PowerTuner.CoreCurveView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             MinWidth="280" MinHeight="200">
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+      <WrapPanel>
+        <ComboBox x:Name="MetricPicker" MinWidth="240" SelectedIndex="0"
+                  AutomationProperties.Name="Core curve metric" SelectionChanged="Picker_OnSelectionChanged">
+          <ComboBoxItem Content="Throughput vs observed frequency" />
+          <ComboBoxItem Content="Package W vs observed frequency" />
+          <ComboBoxItem Content="GiB/J vs observed frequency" />
+          <ComboBoxItem Content="Throughput vs package W" />
+        </ComboBox>
+        <ComboBox x:Name="EppPicker" MinWidth="110" AutomationProperties.Name="Core curve EPP"
+                  SelectionChanged="Picker_OnSelectionChanged" />
+      </WrapPanel>
+      <TextBlock x:Name="Info" Margin="0,0,0,6" />
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+      <WrapPanel x:Name="Legend" />
+      <TextBlock Text="Each dot is one measured sample; requested caps are not plotted as frequency." Foreground="DimGray" FontSize="11" />
+    </StackPanel>
+    <Border Background="White" BorderBrush="{StaticResource PanelAccentBrush}" BorderThickness="1" CornerRadius="8" Padding="4">
+      <Canvas x:Name="Plot" Background="Transparent" ClipToBounds="True" SizeChanged="Plot_OnSizeChanged" />
+    </Border>
+  </DockPanel>
+</UserControl>

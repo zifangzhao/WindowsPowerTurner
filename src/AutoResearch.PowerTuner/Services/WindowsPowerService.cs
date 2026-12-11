@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -11,19 +10,27 @@ using Microsoft.Win32.SafeHandles;
 
 namespace AutoResearch.PowerTuner.Services;
 
-public sealed class WindowsPowerService
+public sealed partial class WindowsPowerService
 {
     internal const string ManagedSchemeName = "Windows Power Turner Calibrated";
     private const string PreviousManagedSchemeName = "Windows Power Turner";
     private const string LegacyManagedSchemeName = "AutoResearch Power Tuner";
     private const string BalancedSchemeGuid = "381b4222-f694-41f0-9685-ff5bb260df2e";
-    private const string SubSleep = "238c9fa8-0aad-41ed-83f4-97be242c8f20";
-    private const string StandbyIdle = "29f6c1db-86da-48c5-9fdb-f2b67b1f44da";
+    private static readonly Guid SleepSettings = new("238c9fa8-0aad-41ed-83f4-97be242c8f20");
+    private static readonly Guid StandbyIdle = new("29f6c1db-86da-48c5-9fdb-f2b67b1f44da");
     private static readonly Guid ProcessorSettings = new("54533251-82be-4824-96c1-47b60b740d00");
     private static readonly Guid SystemCoolingPolicy = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
     private static readonly Guid ProcessorBoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
     private static readonly Guid CoreParkingMax = new("ea062031-0e34-4ff1-9b6d-eb1059334028");
     private static readonly Guid CoreParkingMaxClass1 = new("ea062031-0e34-4ff1-9b6d-eb1059334029");
+    private static readonly Guid ParkingIncreasePolicy = new("c7be0679-2817-4d69-9d02-519a537ed0c6");
+    private static readonly Guid ParkingHeadroom = new("f735a673-2066-4f80-a0c5-ddee0cf1bf5d");
+    private const int BalancedHeadroomPercent = 75;
+    internal const int PowerSavingHeadroomPercent = 95;
+    private static readonly Guid ParkingDecreaseTime = new("dfd10d17-d5eb-45dd-877a-9a34ddd15c82");
+    private static readonly Guid HeterogeneousDecreaseTime = new("7f2492b6-60b1-45e5-ae55-773f8cd5caec");
+    private static readonly Guid ParkingIncreaseTime = new("2ddd5a84-5a71-437e-912a-db0b8c788732");
+    private static readonly Guid HeterogeneousIncreaseTime = new("4009efa7-e72d-4cba-9edf-91084ea8cbc3");
     private static readonly Guid ShortSchedulingPolicy = new("bae08b81-2d5e-4688-ad6a-13243356654b");
     private static readonly Guid LongSchedulingPolicy = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
     private static readonly Guid[] ProcessorMinState =
@@ -112,46 +119,117 @@ public sealed class WindowsPowerService
         return scheme ?? throw new InvalidOperationException("Could not determine the active power scheme.");
     }
 
-    public PowerSchemeInfo ApplyTier(PowerTier tier)
+    public PowerSchemeInfo ApplyTier(PowerTier tier, bool quietFan) =>
+        ApplyResolvedTier(PowerProfileCatalog.ForMode(tier, quietFan), quietFan);
+
+    internal PowerSchemeInfo ApplyResolvedTier(PowerTier tier, bool quietFan)
     {
         var scheme = EnsureManagedScheme();
-        WriteTierSettings(scheme.Guid, tier);
-        CheckPowerResult(PowerSetActiveScheme(IntPtr.Zero, Guid.Parse(scheme.Guid)));
-        TrySetUserConfiguredPowerMode(tier.Overlay);
+        ApplyResolvedTierToScheme(scheme.Guid, tier, quietFan);
         return scheme with { Active = true };
+    }
+
+    internal void ApplyTierToScheme(string guid, PowerTier tier, bool quietFan) =>
+        ApplyResolvedTierToScheme(guid, PowerProfileCatalog.ForMode(tier, quietFan), quietFan);
+
+    private void ApplyResolvedTierToScheme(string guid, PowerTier tier, bool quietFan)
+    {
+        var scheme = Guid.Parse(guid);
+        WriteTierSettings(guid, tier);
+        CheckPowerResult(PowerSetActiveScheme(IntPtr.Zero, scheme));
+        var modeChanged = TrySetUserConfiguredPowerMode(PowerProfileCatalog.WindowsMode(tier, quietFan));
+        if (modeChanged && tier.Key != "low" && tier.PerformanceCoreMaxFrequencyMhz > 0)
+        {
+            // Lenovo can replace the split frequency caps after a power-mode transition.
+            Thread.Sleep(2000);
+            WriteTierSettings(guid, tier);
+            CheckPowerResult(PowerSetActiveScheme(IntPtr.Zero, scheme));
+        }
+    }
+
+    internal bool ReconcilePowerSavingCpuPolicy(string guid) =>
+        ReconcileResolvedPowerSavingCpuPolicy(guid, PowerProfileCatalog.DefaultTiers["low"], quietFan: false);
+
+    internal bool ReconcileResolvedPowerSavingCpuPolicy(string guid, PowerTier tier, bool quietFan)
+    {
+        var scheme = Guid.Parse(guid);
+        var expectedMode = PowerModeFor(PowerProfileCatalog.WindowsMode(tier, quietFan));
+        if (!IsStillPowerSaving()) return false;
+
+        if (!Mismatch(true) && !Mismatch(false)) return false;
+        if (!IsStillPowerSaving()) return false;
+        WriteTierSettings(guid, tier);
+        if (!IsStillPowerSaving()) return false;
+        CheckPowerResult(PowerSetActiveScheme(IntPtr.Zero, scheme));
+        return true;
+
+        bool Mismatch(bool ac)
+        {
+            foreach (var (setting, value, optional) in TierSettings(tier, ac))
+            {
+                if (TryReadIndex(scheme, ac, ProcessorSettings, setting, out var actual))
+                {
+                    if (actual != value) return true;
+                }
+                else if (!optional) throw new InvalidOperationException($"Missing processor setting {setting:D}.");
+            }
+            return false;
+        }
+
+        bool IsStillPowerSaving() => ActiveSchemeGuid() == scheme &&
+            PowerGetUserConfiguredACPowerMode(out var acMode) == 0 && acMode == expectedMode &&
+            PowerGetUserConfiguredDCPowerMode(out var dcMode) == 0 && dcMode == expectedMode;
     }
 
     internal void WriteTierSettings(string guid, PowerTier tier)
     {
         var scheme = Guid.Parse(guid);
+        foreach (var ac in new[] { true, false })
+            foreach (var (setting, value, optional) in TierSettings(tier, ac))
+                WriteIndex(scheme, ac, ProcessorSettings, setting, (uint)value, optional);
+    }
+
+    private static IEnumerable<(Guid Setting, int Value, bool Optional)> TierSettings(PowerTier tier, bool ac)
+    {
         for (var i = 0; i < ProcessorMinState.Length; i++)
         {
             // Older systems may not expose the extra processor efficiency classes.
             var optional = i != 0;
             var turbo = i == 1 && tier.AllowPerformanceCoreTurbo;
-            WriteProcessorValue(scheme, ProcessorMinState[i], 5, optional);
-            WriteProcessorValue(scheme, ProcessorMaxState[i], turbo ? 100 : tier.MaxCpuPercent, optional);
-            WriteProcessorValue(scheme, ProcessorMaxFrequency[i], turbo ? 0 : tier.MaxFrequencyMhz, optional);
-            WriteProcessorValue(scheme, ProcessorEnergyPreference[i], tier.Epp, optional);
+            yield return (ProcessorMinState[i], tier.MinCpuPercent, optional);
+            yield return (ProcessorMaxState[i], turbo ? 100 : tier.MaxCpuPercent, optional);
+            var frequency = i == 1 ? tier.EffectivePCoreFrequency : tier.MaxFrequencyMhz;
+            yield return (ProcessorMaxFrequency[i], frequency, optional);
+            yield return (ProcessorEnergyPreference[i], i == 1 ? tier.PerformanceCoreEpp ?? tier.Epp : tier.Epp, optional);
         }
 
-        WriteProcessorValue(scheme, ProcessorBoostMode, tier.BoostMode);
-        WriteProcessorValue(scheme, SystemCoolingPolicy, tier.Overlay == PowerOverlay.Efficiency ? 0 : 1);
-        WriteProcessorValue(scheme, CoreParkingMax, tier.MaxCoresPercent);
-        WriteProcessorValue(scheme, CoreParkingMaxClass1, tier.MaxCoresPercent, optional: true);
-        WriteProcessorValue(scheme, ShortSchedulingPolicy, tier.ShortSchedPolicy, optional: true);
-        WriteProcessorValue(scheme, LongSchedulingPolicy, tier.LongSchedPolicy, optional: true);
-    }
+        yield return (ProcessorBoostMode, tier.BoostMode, false);
+        // Keep Balanced's active cooling policy when its Windows power mode changes.
+        var passiveCooling = tier.Key == "low" || (tier.Key != "mid" && tier.Overlay == PowerOverlay.Efficiency);
+        yield return (SystemCoolingPolicy, passiveCooling ? 0 : 1, false);
+        yield return (CoreParkingMax, tier.MaxCoresPercent, false);
+        yield return (CoreParkingMaxClass1, tier.MaxCoresPercent, true);
+        yield return (ShortSchedulingPolicy, tier.ShortSchedPolicy, true);
+        yield return (LongSchedulingPolicy, tier.LongSchedPolicy, true);
 
-    private static void WriteProcessorValue(Guid scheme, Guid setting, int value, bool optional = false)
-    {
-        var acResult = PowerWriteACValueIndex(IntPtr.Zero, scheme, ProcessorSettings, setting, (uint)value);
-        var dcResult = PowerWriteDCValueIndex(IntPtr.Zero, scheme, ProcessorSettings, setting, (uint)value);
-        if (!optional)
+        // Restore the stock value when switching away from a tier that overrides it.
+        var balanced = Guid.Parse(BalancedSchemeGuid);
+        if (TryReadIndex(balanced, ac, ProcessorSettings, ParkingHeadroom, out var headroom))
         {
-            CheckPowerResult(acResult);
-            CheckPowerResult(dcResult);
+            var threshold = tier.ParkingHeadroomPercent ?? (tier.Key == "mid" ? BalancedHeadroomPercent
+                : tier.ConsolidateCores ? PowerSavingHeadroomPercent : (int)headroom);
+            yield return (ParkingHeadroom, threshold, false);
         }
+        foreach (var (setting, requested, saving) in new (Guid, int?, int)[]
+        {
+            (ParkingIncreasePolicy, tier.UnparkPolicy, 1),
+            (ParkingIncreaseTime, tier.UnparkDelay, 8),
+            (HeterogeneousIncreaseTime, tier.HeterogeneousUnparkDelay, 4),
+            (ParkingDecreaseTime, tier.ReparkDelay, 1),
+            (HeterogeneousDecreaseTime, tier.HeterogeneousReparkDelay, 1),
+        })
+            if (TryReadIndex(balanced, ac, ProcessorSettings, setting, out var standard))
+                yield return (setting, requested ?? (tier.ConsolidateCores ? saving : (int)standard), false);
     }
 
     private static void CheckPowerResult(uint result)
@@ -162,22 +240,7 @@ public sealed class WindowsPowerService
         }
     }
 
-    public bool? IsOnAcPower()
-    {
-        if (!GetSystemPowerStatus(out var status))
-        {
-            return null;
-        }
-
-        return status.ACLineStatus switch
-        {
-            0 => false,
-            1 => true,
-            _ => null,
-        };
-    }
-
-    public BatteryEstimate GetBatteryEstimate()
+    public BatteryEstimate GetBatteryEstimate(bool includeBatteryPower = true)
     {
         if (!GetSystemPowerStatus(out var status))
         {
@@ -197,10 +260,12 @@ public sealed class WindowsPowerService
             ? (int?)null
             : status.BatteryLifePercent;
 
+        var batteryState = hasBattery && (includeBatteryPower || isCharging) && TryReadSystemBatteryState(out var state)
+            ? state : (SystemBatteryState?)null;
         TimeSpan? remainingTime = null;
         if (isCharging)
         {
-            remainingTime = TryReadSystemChargeCompletionTime();
+            remainingTime = batteryState is { } charging ? ReadSystemChargeCompletionTime(charging) : null;
             remainingTime ??= TryGetLenovoChargeCompletionTime();
         }
         else if (status.BatteryLifeTime is > 0 and < BatteryLifeTimeUnknown)
@@ -212,7 +277,7 @@ public sealed class WindowsPowerService
             remainingTime = TryGetLenovoRemainingTime();
         }
 
-        var batteryRateWatts = TryReadBatteryRateWatts();
+        var batteryRateWatts = includeBatteryPower && batteryState is { } battery ? ReadBatteryRateWatts(battery) : null;
         var summary = BuildBatterySummary(hasBattery, onAcPower, isCharging, percent, remainingTime);
         return new BatteryEstimate(true, onAcPower, isCharging, hasBattery, percent, remainingTime, batteryRateWatts, summary);
     }
@@ -221,75 +286,62 @@ public sealed class WindowsPowerService
     {
         if (!IsAdministrator())
         {
-            return new LenovoBatteryCareStatus(false, false, false, false, false, null, null, "administrator required");
+            return LenovoBatteryCareStatus.Unavailable("administrator required");
         }
 
         var assemblyPath = GetLenovoPowerRpcAssemblyPath();
         if (assemblyPath is null)
         {
-            return new LenovoBatteryCareStatus(false, false, false, false, false, null, null, "Lenovo battery RPC not installed");
+            return LenovoBatteryCareStatus.Unavailable("Lenovo battery RPC not installed");
         }
 
         try
         {
             return WithLenovoRpcClient<LenovoBatteryCareStatus>((client, clientType) =>
             {
-                var smartChargeArgs = new object?[] { false, false, false, 0, 0, 0, 0 };
-                var smartChargeResult = InvokeLenovoMethod(clientType, client, "ClientGetSmartCharge", smartChargeArgs);
-                var smartChargeSupported = (bool)smartChargeArgs[0]!;
-                var smartChargeEnabled = (bool)smartChargeArgs[1]!;
-
-                var thresholdArgs = new object?[] { LenovoBatterySlot, false, false, 0, 0 };
-                var thresholdResult = InvokeLenovoMethod(clientType, client, "ClientGetChargeThreshold", thresholdArgs);
-                var thresholdSupported = (bool)thresholdArgs[1]!;
-                var thresholdEnabled = (bool)thresholdArgs[2]!;
-                var start = thresholdEnabled ? (int?)thresholdArgs[3]! : null;
-                var stop = thresholdEnabled ? (int?)thresholdArgs[4]! : null;
-
-                var summary = BuildBatteryCareSummary(
-                    smartChargeResult == 0 && smartChargeSupported,
-                    smartChargeEnabled,
-                    thresholdResult == 0 && thresholdSupported,
-                    thresholdEnabled,
-                    start,
-                    stop);
-
-                return new LenovoBatteryCareStatus(
-                    true,
-                    smartChargeResult == 0 && smartChargeSupported,
-                    smartChargeEnabled,
-                    thresholdResult == 0 && thresholdSupported,
-                    thresholdEnabled,
-                    start,
-                    stop,
-                    summary);
-            });
+                var smart = ReadLenovoSmartCharge(client, clientType);
+                return new LenovoBatteryCareStatus(smart.Supported, smart.Enabled, smart.LimitActive, smart.Start, smart.Stop);
+            }, assemblyPath);
         }
         catch (Exception ex)
         {
-            return new LenovoBatteryCareStatus(false, false, false, false, false, null, null, ex.Message);
+            return LenovoBatteryCareStatus.Unavailable(ex.Message);
         }
     }
 
-    public void SetLenovoChargeThreshold(bool enabled, int startPercent = 75, int stopPercent = 80)
+    public void SetLenovoSmartCharge(bool enabled)
     {
         if (!IsAdministrator())
         {
             throw new InvalidOperationException("Lenovo battery care changes require administrator privileges.");
         }
 
-        WithLenovoRpcClient<int>((client, clientType) =>
-        {
-            var start = enabled ? startPercent : 0;
-            var stop = enabled ? stopPercent : 0;
-            var result = InvokeLenovoMethod(clientType, client, "ClientSetChargeThreshold", [LenovoBatterySlot, start, stop]);
-            if (result != 0)
-            {
-                throw new InvalidOperationException($"Lenovo charge threshold update failed with code {result}.");
-            }
+        WithLenovoRpcClient((client, clientType) => WriteLenovoSmartCharge(client, clientType, enabled));
+    }
 
-            return 0;
-        });
+    private static (bool Supported, bool Enabled, bool LimitActive, int Start, int Stop) ReadLenovoSmartCharge(object client, Type clientType)
+    {
+        var args = new object?[] { false, false, false, 0, 0, 0, 0 };
+        var result = InvokeLenovoMethod(clientType, client, "ClientGetSmartCharge", args);
+        return (result == 0 && (bool)args[0]!, (bool)args[1]!, (bool)args[2]!, (int)args[3]!, (int)args[4]!);
+    }
+
+    private static int WriteLenovoSmartCharge(object client, Type clientType, bool enabled)
+    {
+        var before = ReadLenovoSmartCharge(client, clientType);
+        if (!before.Supported) throw new InvalidOperationException("Lenovo Smart Charge is unavailable.");
+        if (before.Enabled == enabled) return 0;
+
+        // Match Vantage's automatic charge limit; zeroes turn Smart Charge off.
+        var result = InvokeLenovoMethod(clientType, client, "ClientSetSmartCharge", [enabled ? 75 : 0, enabled ? 80 : 0]);
+        if (result != 0)
+            throw new InvalidOperationException($"Lenovo Smart Charge update failed with code {result}.");
+
+        var after = ReadLenovoSmartCharge(client, clientType);
+        if (!after.Supported || after.Enabled != enabled)
+            throw new InvalidOperationException("Lenovo did not confirm the Smart Charge change. Refresh Battery Care or check Lenovo Vantage.");
+
+        return 0;
     }
 
     public (bool Available, bool? Enabled) GetTabletModeState()
@@ -413,13 +465,23 @@ public sealed class WindowsPowerService
 
     private static string GetLaptopSlateIndicatorPath()
     {
-        var interfaceClass = LaptopSlateIndicatorInterface;
+        var paths = GetDeviceInterfacePaths(LaptopSlateIndicatorInterface);
+        return paths.Length switch
+        {
+            0 => throw new InvalidOperationException("No Windows laptop/slate indicator was found."),
+            1 => paths[0],
+            _ => throw new InvalidOperationException("More than one Windows laptop/slate indicator was found."),
+        };
+    }
+
+    internal static string[] GetDeviceInterfacePaths(Guid interfaceClass)
+    {
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var result = CM_Get_Device_Interface_List_SizeW(out var length, ref interfaceClass, null, PresentDeviceInterfaces);
             if (result != 0)
             {
-                throw new InvalidOperationException($"Could not query Windows laptop/slate indicators (ConfigMgr 0x{result:X}).");
+                throw new InvalidOperationException($"Could not query Windows device interfaces (ConfigMgr 0x{result:X}).");
             }
 
             var buffer = new char[length];
@@ -431,19 +493,13 @@ public sealed class WindowsPowerService
 
             if (result != 0)
             {
-                throw new InvalidOperationException($"Could not list Windows laptop/slate indicators (ConfigMgr 0x{result:X}).");
+                throw new InvalidOperationException($"Could not list Windows device interfaces (ConfigMgr 0x{result:X}).");
             }
 
-            var paths = new string(buffer).Split('\0', StringSplitOptions.RemoveEmptyEntries);
-            return paths.Length switch
-            {
-                0 => throw new InvalidOperationException("No Windows laptop/slate indicator was found."),
-                1 => paths[0],
-                _ => throw new InvalidOperationException("More than one Windows laptop/slate indicator was found."),
-            };
+            return new string(buffer).Split('\0', StringSplitOptions.RemoveEmptyEntries);
         }
 
-        throw new InvalidOperationException("The Windows laptop/slate indicator list changed. Try again.");
+        throw new InvalidOperationException("The Windows device interface list changed. Try again.");
     }
 
     private static (bool Present, bool Started, bool Disabled) GetDeviceState(string instanceId)
@@ -464,10 +520,15 @@ public sealed class WindowsPowerService
 
     public IReadOnlyList<(int Pid, string Name)> ListProcesses()
     {
-        return Process.GetProcesses()
-            .Where(process => !string.IsNullOrWhiteSpace(process.ProcessName))
-            .Select(process => (process.Id, process.ProcessName + ".exe"))
-            .ToList();
+        var processes = Process.GetProcesses();
+        try
+        {
+            return processes
+                .Where(process => !string.IsNullOrWhiteSpace(process.ProcessName))
+                .Select(process => (process.Id, process.ProcessName + ".exe"))
+                .ToList();
+        }
+        finally { foreach (var process in processes) process.Dispose(); }
     }
 
     public void EnableEfficiencyMode(int pid)
@@ -530,38 +591,10 @@ public sealed class WindowsPowerService
         }
     }
 
-    public (int? AcMinutes, int? DcMinutes) GetSleepTimeoutMinutes(string? schemeGuid = null)
-    {
-        var guid = string.IsNullOrWhiteSpace(schemeGuid) ? GetActiveScheme().Guid : schemeGuid;
-        var output = RunCommand("powercfg", "/query", guid, SubSleep, StandbyIdle);
-        int? ac = null;
-        int? dc = null;
-
-        foreach (var line in output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (line.StartsWith("Current AC Power Setting Index:", StringComparison.OrdinalIgnoreCase))
-            {
-                ac = ParsePowercfgIndex(line);
-            }
-            else if (line.StartsWith("Current DC Power Setting Index:", StringComparison.OrdinalIgnoreCase))
-            {
-                dc = ParsePowercfgIndex(line);
-            }
-        }
-
-        return (ac, dc);
-    }
-
-    public void SetSleepTimeoutMinutes(string schemeGuid, int acMinutes, int dcMinutes)
-    {
-        SetValue(schemeGuid, "ac", SubSleep, StandbyIdle, acMinutes);
-        SetValue(schemeGuid, "dc", SubSleep, StandbyIdle, dcMinutes);
-    }
-
     private PowerSchemeInfo EnsureManagedScheme()
     {
         var schemes = ListSchemes();
-        var existing = schemes.FirstOrDefault(item => item.Name.Equals(ManagedSchemeName, StringComparison.OrdinalIgnoreCase));
+        var existing = FindManagedScheme(schemes);
         if (existing is not null)
         {
             return existing;
@@ -581,28 +614,39 @@ public sealed class WindowsPowerService
              item.Name.Equals(LegacyManagedSchemeName, StringComparison.OrdinalIgnoreCase)));
         if (previous is not null)
         {
-            var (ac, dc) = GetSleepTimeoutMinutes(previous.Guid);
-            if (ac is int acValue) SetValue(guid, "ac", SubSleep, StandbyIdle, acValue);
-            if (dc is int dcValue) SetValue(guid, "dc", SubSleep, StandbyIdle, dcValue);
+            // Preserve the user's Windows idle timeout when replacing a legacy plan.
+            var source = Guid.Parse(previous.Guid);
+            var destination = Guid.Parse(guid);
+            if (TryReadIndex(source, true, SleepSettings, StandbyIdle, out var ac))
+                WriteIndex(destination, true, SleepSettings, StandbyIdle, ac, optional: false);
+            if (TryReadIndex(source, false, SleepSettings, StandbyIdle, out var dc))
+                WriteIndex(destination, false, SleepSettings, StandbyIdle, dc, optional: false);
         }
 
         RunCommand("powercfg", "/changename", guid, ManagedSchemeName);
         return new PowerSchemeInfo(guid, ManagedSchemeName, false);
     }
 
-    private static void TrySetUserConfiguredPowerMode(PowerOverlay overlay)
-    {
-        var desiredMode = overlay switch
+    private static PowerSchemeInfo? FindManagedScheme(IReadOnlyList<PowerSchemeInfo> schemes) =>
+        schemes.FirstOrDefault(item => item.Name.Equals(ManagedSchemeName, StringComparison.OrdinalIgnoreCase));
+
+    private static Guid PowerModeFor(PowerOverlay overlay) => overlay switch
         {
             PowerOverlay.Performance => PowerModeBestPerformance,
             PowerOverlay.Efficiency => PowerModeBestEfficiency,
             _ => PowerModeBalanced,
         };
 
+    private static bool TrySetUserConfiguredPowerMode(PowerOverlay overlay)
+    {
+        var desiredMode = PowerModeFor(overlay);
         try
         {
-            _ = PowerSetUserConfiguredACPowerMode(ref desiredMode);
-            _ = PowerSetUserConfiguredDCPowerMode(ref desiredMode);
+            var acChanged = PowerGetUserConfiguredACPowerMode(out var ac) != 0 || ac != desiredMode;
+            var dcChanged = PowerGetUserConfiguredDCPowerMode(out var dc) != 0 || dc != desiredMode;
+            var acUpdated = acChanged && PowerSetUserConfiguredACPowerMode(ref desiredMode) == 0;
+            var dcUpdated = dcChanged && PowerSetUserConfiguredDCPowerMode(ref desiredMode) == 0;
+            return acUpdated || dcUpdated;
         }
         catch (DllNotFoundException)
         {
@@ -610,17 +654,7 @@ public sealed class WindowsPowerService
         catch (EntryPointNotFoundException)
         {
         }
-    }
-
-    private void SetValue(string schemeGuid, string mode, string subgroupGuid, string settingGuid, int value)
-    {
-        if (mode.Equals("ac", StringComparison.OrdinalIgnoreCase))
-        {
-            RunCommand("powercfg", "/setacvalueindex", schemeGuid, subgroupGuid, settingGuid, value.ToString(CultureInfo.InvariantCulture));
-            return;
-        }
-
-        RunCommand("powercfg", "/setdcvalueindex", schemeGuid, subgroupGuid, settingGuid, value.ToString(CultureInfo.InvariantCulture));
+        return false;
     }
 
     private static string RunCommand(string fileName, params string[] arguments)
@@ -651,20 +685,6 @@ public sealed class WindowsPowerService
         }
 
         return stdout.Trim();
-    }
-
-    private static int? ParsePowercfgIndex(string line)
-    {
-        var indexText = line[(line.LastIndexOf(':') + 1)..].Trim();
-        if (indexText.StartsWith("0x", StringComparison.OrdinalIgnoreCase) &&
-            int.TryParse(indexText[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexValue))
-        {
-            return hexValue;
-        }
-
-        return int.TryParse(indexText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-            ? value
-            : null;
     }
 
     private static InvalidOperationException CreateWin32Error(string prefix)
@@ -701,9 +721,9 @@ public sealed class WindowsPowerService
         return Version.TryParse(name, out var version) ? version : new Version(0, 0);
     }
 
-    private static T WithLenovoRpcClient<T>(Func<object, Type, T> action)
+    private static T WithLenovoRpcClient<T>(Func<object, Type, T> action, string? assemblyPath = null)
     {
-        var assemblyPath = GetLenovoPowerRpcAssemblyPath()
+        assemblyPath ??= GetLenovoPowerRpcAssemblyPath()
                            ?? throw new InvalidOperationException("Lenovo battery RPC client is not installed.");
         var assembly = Assembly.LoadFrom(assemblyPath);
         var clientType = assembly.GetType(LenovoPowerRpcClientTypeName)
@@ -785,9 +805,9 @@ public sealed class WindowsPowerService
         }
     }
 
-    private static TimeSpan? TryReadSystemChargeCompletionTime()
+    private static TimeSpan? ReadSystemChargeCompletionTime(SystemBatteryState batteryState)
     {
-        if (!TryReadSystemBatteryState(out var batteryState) || !batteryState.BatteryPresent || !batteryState.Charging)
+        if (!batteryState.BatteryPresent || !batteryState.Charging || batteryState.Rate <= 0)
         {
             return null;
         }
@@ -797,14 +817,8 @@ public sealed class WindowsPowerService
             return null;
         }
 
-        var rate = Math.Abs((double)batteryState.Rate);
-        if (rate <= 0)
-        {
-            return null;
-        }
-
         var remainingCapacity = batteryState.MaxCapacity - batteryState.RemainingCapacity;
-        var hoursToFull = remainingCapacity / rate;
+        var hoursToFull = remainingCapacity / (double)batteryState.Rate;
         if (double.IsNaN(hoursToFull) || double.IsInfinity(hoursToFull) || hoursToFull <= 0)
         {
             return null;
@@ -866,35 +880,9 @@ public sealed class WindowsPowerService
             : $"{hours}h {minutes}m";
     }
 
-    private static string BuildBatteryCareSummary(
-        bool smartChargeSupported,
-        bool smartChargeEnabled,
-        bool chargeThresholdSupported,
-        bool chargeThresholdEnabled,
-        int? start,
-        int? stop)
+    private static double? ReadBatteryRateWatts(SystemBatteryState batteryState)
     {
-        var smartChargeText = smartChargeSupported
-            ? $"smart charge {(smartChargeEnabled ? "on" : "off")}"
-            : "smart charge unavailable";
-
-        var thresholdText = chargeThresholdSupported
-            ? chargeThresholdEnabled && start is not null && stop is not null
-                ? $"threshold {start}-{stop}%"
-                : "threshold off"
-            : "threshold unavailable";
-
-        return $"{smartChargeText} | {thresholdText}";
-    }
-
-    private static double? TryReadBatteryRateWatts()
-    {
-        if (!TryReadSystemBatteryState(out var batteryState))
-        {
-            return null;
-        }
-
-        if (!batteryState.BatteryPresent || batteryState.Rate == 0)
+        if (!batteryState.BatteryPresent || batteryState.Rate is 0 or int.MinValue)
         {
             return null;
         }
@@ -937,7 +925,7 @@ public sealed class WindowsPowerService
         public byte ACLineStatus;
         public byte BatteryFlag;
         public byte BatteryLifePercent;
-        public byte Reserved1;
+        public byte SystemStatusFlag;
         public uint BatteryLifeTime;
         public uint BatteryFullLifeTime;
     }
@@ -1009,6 +997,12 @@ public sealed class WindowsPowerService
         uint processInformationSize);
 
     [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerReadACValueIndex(IntPtr root, in Guid scheme, in Guid subgroup, in Guid setting, out uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerReadDCValueIndex(IntPtr root, in Guid scheme, in Guid subgroup, in Guid setting, out uint value);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerWriteACValueIndex(IntPtr root, in Guid scheme, in Guid subgroup, in Guid setting, uint value);
 
     [DllImport("powrprof.dll", ExactSpelling = true)]
@@ -1016,6 +1010,12 @@ public sealed class WindowsPowerService
 
     [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerSetActiveScheme(IntPtr root, in Guid scheme);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerGetUserConfiguredACPowerMode(out Guid powerModeGuid);
+
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerGetUserConfiguredDCPowerMode(out Guid powerModeGuid);
 
     [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerSetUserConfiguredACPowerMode(ref Guid powerModeGuid);

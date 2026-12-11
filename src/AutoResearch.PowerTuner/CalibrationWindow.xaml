@@ -1,0 +1,41 @@
+<Window x:Class="AutoResearch.PowerTuner.CalibrationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CPU Calibration" Width="740" Height="490" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterOwner" Closing="Window_OnClosing">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Top">
+      <TextBlock x:Name="TitleText" Text="CPU Calibration" FontSize="24" FontWeight="SemiBold" />
+      <TextBlock x:Name="SourceText" Margin="0,8,0,0" FontWeight="SemiBold" />
+      <TextBlock x:Name="DescriptionText" Margin="0,8,0,0"
+                 Text="One run: core-class frequency and EPP curves in Best Performance, CPU policy screening, then two confirmation passes for High, Balanced, and Power Saving in their own Windows modes." />
+      <TextBlock x:Name="TimingText" Margin="0,8,0,0"
+                 Text="Allow about 45-90 minutes per power source. Keep the lid open, leave telemetry running, turn Windows Energy Saver off, and don't change power source during a phase." />
+      <TextBlock x:Name="SafetyText" Margin="0,8,0,12"
+                 Text="Uses a temporary plan. Thermal and firmware limits stay in place, and the original CPU settings return when the run ends. Recommendations are not applied automatically." />
+      <CheckBox x:Name="BatteryPhaseCheckBox" Content="Also compare on battery after AC (prompts you to unplug)" />
+      <StackPanel x:Name="BenchmarkOptions" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,8">
+        <TextBlock Text="Benchmark test" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <ComboBox x:Name="BenchmarkTestPicker" SelectedIndex="0" AutomationProperties.Name="Benchmark test">
+          <ComboBoxItem Content="Balanced daily-use comparison" Tag="DailyStrategy" />
+          <ComboBoxItem Content="Balanced CPU tuning (96% max state)" Tag="BalancedTuning" />
+          <ComboBoxItem Content="Core parking at 8 W and 16 W (AC)" Tag="ParkingBudget" />
+          <ComboBoxItem Content="All presets and Windows defaults" Tag="AllPresets" />
+        </ComboBox>
+      </StackPanel>
+      <CheckBox x:Name="AllCoreCheckBox" Visibility="Collapsed" Content="Also test all logical CPUs (adds several minutes)" />
+    </StackPanel>
+    <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button x:Name="FolderButton" Content="Open Reports" IsEnabled="False" Click="FolderButton_OnClick"
+              Style="{StaticResource SecondaryButtonStyle}" />
+      <Button x:Name="LastCurvesButton" Content="Last Core Curves" Click="LastCurvesButton_OnClick"
+              Visibility="Collapsed" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" />
+      <Button x:Name="CoreSweepButton" Content="Run Core Sweep" Click="CoreSweepButton_OnClick"
+              Visibility="Collapsed" Style="{StaticResource SecondaryButtonStyle}" />
+      <Button x:Name="CancelButton" Content="Close" Click="CancelButton_OnClick" Style="{StaticResource SecondaryButtonStyle}" />
+      <Button x:Name="StartButton" Content="Start Calibration" Click="StartButton_OnClick" />
+    </WrapPanel>
+    <TextBox x:Name="Results" IsReadOnly="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
+             AutomationProperties.Name="CPU calibration status and recommendations" />
+  </DockPanel>
+</Window>

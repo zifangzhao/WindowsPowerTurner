@@ -146,7 +146,7 @@
               </div>
             </div>
             <ul>
-              <li><strong>CPU policy</strong><span>Fixed P-core turbo with E-core limits</span></li>
+              <li><strong>Normal CPU policy</strong><span>Prefers P-core turbo for short threads and requests E-cores only for Windows-classified long threads</span></li>
               <li><strong>Use when</strong><span>Plugged in, latency-sensitive work</span></li>
             </ul>
           </article>
@@ -161,7 +161,8 @@
               </div>
             </div>
             <ul>
-              <li><strong>CPU policy</strong><span>Lower clock ceiling and efficiency preference</span></li>
+              <li><strong>Normal CPU policy</strong><span>Uses Windows Best power efficiency with 100% max state and requested ceilings of 3.5 GHz P / 3.0 GHz E. Prefers E-cores for short threads and requests E-cores only for long threads.</span></li>
+              <li><strong>Core parking</strong><span>Requests 75% parking headroom to make more use of already-unparked cores, without limiting how many can unpark</span></li>
               <li><strong>Use when</strong><span>General work, meetings, mixed load</span></li>
             </ul>
           </article>
@@ -176,7 +177,8 @@
               </div>
             </div>
             <ul>
-              <li><strong>CPU policy</strong><span>Lower processor state, boost disabled</span></li>
+              <li><strong>CPU policy</strong><span>Requests efficient cores, 0% minimum and 100% maximum processor state, and 2.2 GHz P / 2.5 GHz E ceilings. A 25% unparked-core ceiling and 95% parking headroom favor fewer active cores on AC and battery.</span></li>
+              <li><strong>Device power</strong><span>Peripheral Power shows each current setting. Disable keeps the backup; Restore clears it after putting the saved values back. Use Alt+Shift+3 to enable all or Alt+Shift+4 to restore all. Presets leave these settings alone.</span></li>
               <li><strong>Use when</strong><span>Battery-first, low-noise priority</span></li>
             </ul>
           </article>
@@ -196,16 +198,10 @@
           <li>
             <strong>Quiet Fan</strong>
             <p>
-              Applies a lower-power CPU preset and requests the Windows efficiency overlay.
-              Turning it off restores the selected tier. Power Saving stays at its lower limit.
-            </p>
-          </li>
-          <li>
-            <strong>Automatic Profiles</strong>
-            <p>
-              Switches between your chosen AC and battery tiers based on power
-              source. The app keeps the mapping explicit instead of adapting on
-              its own.
+              Requests Windows Best power efficiency for Lenovo Intelligent Cooling.
+              High and Balanced allow 100% maximum state and prefer E-cores for short threads.
+              High requests 3.7 GHz P / 3.0 GHz E ceilings; Balanced requests 3.5 GHz P / 2.8 GHz E.
+              Turning Quiet Fan off restores the normal settings. Power Saving is unchanged.
             </p>
           </li>
           <li>
@@ -218,15 +214,7 @@
           <li>
             <strong>Startup</strong>
             <p>
-              Restores your preferred tray app behavior and profile automation
-              when Windows starts.
-            </p>
-          </li>
-          <li>
-            <strong>Auto Sleep</strong>
-            <p>
-              Reads and edits Windows sleep timeout values so the app can turn
-              auto sleep on or off and restore prior values later.
+              Enable or disable Windows startup in the app's main window.
             </p>
           </li>
         </ol>
@@ -279,12 +267,11 @@
               <li>Battery percentage</li>
               <li>Battery time remaining or time to full</li>
               <li>Power source: AC or battery</li>
-              <li>Battery watts in the tray tooltip when available</li>
+              <li>Battery and CPU package watts when power telemetry is enabled and supported</li>
             </ul>
             <p>
-              This app is not trying to be a full sensor dashboard. It reads
-              Windows battery information and keeps the rest of the system
-              simple.
+              Toggle Show power telemetry in the main window. This setting stays
+              the same across presets and does not affect battery time estimates.
             </p>
           </article>
         </div>
@@ -367,17 +354,20 @@
           <details>
             <summary>Will it improve battery life?</summary>
             <p>
-              Usually when you use the Balanced or Power Saving tiers and keep
-              unnecessary background apps under control. It is intentionally a
-              fixed-profile tool rather than an adaptive governor.
+              It depends on the laptop and workload. A lower CPU-package reading
+              does not necessarily mean lower battery draw. Use the unplugged
+              calibration to compare both.
             </p>
           </details>
           <details>
-            <summary>Can I customize the tiers?</summary>
+            <summary>How do I calibrate the tiers?</summary>
             <p>
-              You can adjust target watt fields in the app and choose which
-              profile gets used on AC or battery, but the built-in tiers remain
-              opinionated.
+              Select <strong>CPU Calibration</strong> to profile frequency and EPP by core class in
+              Best Performance, screen CPU settings, and validate recommendations for all three presets.
+              An optional unplug prompt starts a separate battery phase. The run uses a temporary plan,
+              respects thermal limits, and does not apply its recommendations. Open <strong>CPU Plan Settings</strong>
+              to view core curves or compare and edit the three presets side by side. Saved edits take effect the
+              next time you select a preset.
             </p>
           </details>
           <details>

@@ -1,0 +1,56 @@
+<Window x:Class="AutoResearch.PowerTuner.CpuPlanWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:AutoResearch.PowerTuner"
+        Title="CPU Plan Settings" Width="1010" Height="750" MinWidth="780" MinHeight="530"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="20">
+    <Border DockPanel.Dock="Top" Background="#23404D" CornerRadius="18" Padding="18,12" Margin="0,0,0,12">
+      <StackPanel>
+        <TextBlock Text="CPU Plan Settings" FontSize="25" FontWeight="SemiBold" Foreground="White" />
+        <TextBlock Foreground="#EAF3F5" Margin="0,6,0,0"
+                   Text="Compare all three presets. Changes take effect the next time you select a preset. One Windows plan is reused." />
+      </StackPanel>
+    </Border>
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+      <TextBlock x:Name="Status" Foreground="{StaticResource WarningBrush}" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite" />
+      <WrapPanel HorizontalAlignment="Right">
+        <Button Content="Reset This View" Click="ResetButton_OnClick" Style="{StaticResource SecondaryButtonStyle}" />
+        <Button Content="Cancel" IsCancel="True" Style="{StaticResource SecondaryButtonStyle}" />
+        <Button Content="Save Settings" Click="SaveButton_OnClick" />
+      </WrapPanel>
+    </StackPanel>
+    <TabControl>
+      <TabItem Header="Compare Plans">
+        <DockPanel Margin="12">
+          <StackPanel DockPanel.Dock="Top">
+            <WrapPanel>
+              <CheckBox x:Name="QuietView" Content="Edit Quiet Fan settings" VerticalAlignment="Center" Margin="0,0,18,10"
+                        Click="QuietView_OnClick" />
+              <ComboBox x:Name="PlanSourceView" SelectedIndex="0" MinWidth="180" AutomationProperties.Name="Recommendation power source"
+                        SelectionChanged="PlanSourceView_OnSelectionChanged">
+                <ComboBoxItem Content="AC recommendations" />
+                <ComboBoxItem Content="Battery recommendations" />
+              </ComboBox>
+              <Button x:Name="RecommendButton" Content="Load Recommendations" Click="RecommendButton_OnClick"
+                      Style="{StaticResource SecondaryButtonStyle}" />
+            </WrapPanel>
+            <TextBlock x:Name="RecommendationText" Margin="0,2,0,8" />
+            <TextBlock Margin="0,0,0,10" Foreground="{StaticResource HighlightBrush}"
+                       Text="0 MHz = no app ceiling. E frequency and EPP are shared by regular and LP E-cores here. Blank parking values use the preset default. Power Saving can use Windows Balanced with Quiet Fan off. Saved values apply on AC and battery." />
+          </StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+            <Grid x:Name="PlanGrid" MinWidth="690" />
+          </ScrollViewer>
+        </DockPanel>
+      </TabItem>
+      <TabItem Header="Core Curves">
+        <DockPanel Margin="12">
+          <Button x:Name="RawReportButton" DockPanel.Dock="Top" HorizontalAlignment="Right" Content="Open Report Folder"
+                  Style="{StaticResource SecondaryButtonStyle}" Click="RawReportButton_OnClick" />
+          <local:CoreCurveView x:Name="CoreCurves" />
+        </DockPanel>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

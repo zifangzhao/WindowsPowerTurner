@@ -1,5 +1,3 @@
-using AutoResearch.PowerTuner.Services;
-
 namespace AutoResearch.PowerTuner.Models;
 
 public sealed class AppSettings
@@ -10,30 +8,13 @@ public sealed class AppSettings
 
     public bool QuietFan { get; set; }
 
-    public bool AutoSourceEnabled { get; set; }
-
-    public string AcTierKey { get; set; } = "high";
-
-    public string BatteryTierKey { get; set; } = "low";
-
     public bool EfficiencyEnabled { get; set; }
 
     public bool LaunchAtStartup { get; set; }
 
-    public int SleepRestoreAcMinutes { get; set; } = 30;
+    public bool PowerTelemetryEnabled { get; set; } = true;
 
-    public int SleepRestoreDcMinutes { get; set; } = 15;
+    public Dictionary<string, PowerTier> CpuPlans { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public void Normalize()
-    {
-        if (!PowerProfileCatalog.DefaultTiers.ContainsKey(AcTierKey))
-        {
-            AcTierKey = "high";
-        }
-
-        if (!PowerProfileCatalog.DefaultTiers.ContainsKey(BatteryTierKey))
-        {
-            BatteryTierKey = "low";
-        }
-    }
+    public PowerTier? LastAppliedCpuPlan { get; set; }
 }

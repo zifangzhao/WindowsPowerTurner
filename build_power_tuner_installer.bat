@@ -17,9 +17,23 @@ if errorlevel 1 (
   exit /b 1
 )
 
-"%NSIS_EXE%" "%INSTALLER_SCRIPT%"
+set "APP_VERSION="
+set "APP_FILE_VERSION="
+for /f "tokens=1,2 delims=;" %%A in ('powershell.exe -NoProfile -NonInteractive -Command "$v = (Get-Item -LiteralPath (Join-Path $env:PUBLISH_DIR 'WindowsPowerTurner.dll') -ErrorAction Stop).VersionInfo; '{0};{1}.{2}.{3}.{4}' -f ($v.ProductVersion.Split('+')[0]), $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart"') do (
+  set "APP_VERSION=%%A"
+  set "APP_FILE_VERSION=%%B"
+)
+if not defined APP_VERSION goto version_error
+if not defined APP_FILE_VERSION goto version_error
+
+"%NSIS_EXE%" "/DAPP_VERSION=%APP_VERSION%" "/DAPP_FILE_VERSION=%APP_FILE_VERSION%" "%INSTALLER_SCRIPT%"
 if errorlevel 1 (
   exit /b 1
 )
 
-echo Installer created at "%SCRIPT_DIR%artifacts\WindowsPowerTurner.Setup.exe"
+echo Installer %APP_VERSION% created at "%SCRIPT_DIR%artifacts\WindowsPowerTurner.Setup.exe"
+exit /b 0
+
+:version_error
+echo Could not read the version from the published WindowsPowerTurner.dll.
+exit /b 1
